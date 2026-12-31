@@ -338,6 +338,12 @@ export interface RiverBridgeSpot {
   x: number;
   y: number;
   angle: number;
+  /** 沿道路方向的真实跨水净距（自动适配斜交河道与宽窄水系） */
+  span?: number;
+  /** 桥面半宽（自动衔接所在路段路宽） */
+  halfWidth?: number;
+  /** 是否跨越魔化紫水河道 */
+  corrupted?: boolean;
 }
 
 function segmentIntersect(
@@ -360,45 +366,74 @@ function segmentIntersect(
   return null;
 }
 
-/** 兼容旧接口 + 自动探测道路与自定义河道/湖泊水域交点以架设朱栏拱桥 */
+/** 兼容旧接口 + 自动探测道路与自定义河道/湖泊水域交点及真实跨度以架设 2.5D 拱桥 */
 export function findRiverBridgeSpots(
   pts: Point2D[],
   template?: MapTemplateDef,
 ): RiverBridgeSpot[] {
   const bridges: RiverBridgeSpot[] = [];
 
-  const pushBridge = (x: number, y: number, angle: number) => {
-    // 避开城池节点中心 70px 内（防止桥压在湖心岛城池上）
+  const sampleHalfWidthAt = (idx: number): number => {
+    const p = pts[Math.max(0, Math.min(pts.length - 1, idx))] as Partial<RoadSamplePoint>;
+    return Math.max(17, Math.min(25, (p.halfWidth ?? 18) + 1.5));
+  };
+
+  const pushBridge = (
+    x: number,
+    y: number,
+    angle: number,
+    span = 96,
+    halfWidth = 19,
+    corrupted = false,
+  ) => {
+    // 避开城池节点核心（湖心岛城池 76px，普通岸畔城镇 56px 以便临水城口也能完整架桥）
     if (template) {
       for (const n of template.nodes) {
-        if (n.type !== 'tower_slot' && Math.hypot(n.x - x, n.y - y) < 76) {
+        if (n.type === 'tower_slot') continue;
+        const minClear = getBiomeAt(template, n.x, n.y) === 'lake' ? 76 : 56;
+        if (Math.hypot(n.x - x, n.y - y) < minClear) {
           return;
         }
       }
     }
-    if (!bridges.some((br) => Math.hypot(br.x - x, br.y - y) < 62)) {
-      bridges.push({ x, y, angle });
+    if (!bridges.some((br) => Math.hypot(br.x - x, br.y - y) < 60)) {
+      bridges.push({ x, y, angle, span, halfWidth, corrupted });
     }
   };
 
   if (template) {
-    // 1. 检测自定义河道交叉点
+    // 1. 检测自定义河道交叉点并按交角计算真实跨河桥长
     if (template.rivers) {
       for (const river of template.rivers) {
         const rPts = sampleRiverPolyline(river, 8);
         for (let i = 0; i < pts.length - 1; i++) {
           const a = pts[i];
           const b = pts[i + 1];
+          const roadAng = Math.atan2(b.y - a.y, b.x - a.x);
           for (let j = 0; j < rPts.length - 1; j++) {
             const hit = segmentIntersect(a, b, rPts[j], rPts[j + 1]);
             if (hit) {
-              pushBridge(hit.x, hit.y, Math.atan2(b.y - a.y, b.x - a.x));
+              const rivAng = Math.atan2(
+                rPts[j + 1].y - rPts[j].y,
+                rPts[j + 1].x - rPts[j].x,
+              );
+              const sinCross = Math.max(0.46, Math.abs(Math.sin(roadAng - rivAng)));
+              const span = Math.max(86, Math.min(168, (river.width + 24) / sinCross));
+              const hw = (sampleHalfWidthAt(i) + sampleHalfWidthAt(i + 1)) * 0.5;
+              pushBridge(
+                hit.x,
+                hit.y,
+                roadAng,
+                span,
+                hw,
+                Boolean(river.corrupted),
+              );
             }
           }
         }
       }
     }
-    // 2. 检测穿过湖泊水域边缘/湖面的长路段（中段架桥）
+    // 2. 检测穿过湖泊水域边缘/湖面的长路段（中段架设长栈拱桥）
     for (const z of template.zones) {
       if (z.type !== 'lake') continue;
       let runStart = -1;
@@ -412,10 +447,18 @@ export function findRiverBridgeSpots(
             const mid = Math.floor((runStart + runEnd) / 2);
             const pPrev = pts[Math.max(0, mid - 1)];
             const pNext = pts[Math.min(pts.length - 1, mid + 1)];
+            const chord = Math.hypot(
+              pts[runEnd].x - pts[runStart].x,
+              pts[runEnd].y - pts[runStart].y,
+            );
+            const span = Math.max(94, Math.min(176, chord + 26));
             pushBridge(
               pts[mid].x,
               pts[mid].y,
               Math.atan2(pNext.y - pPrev.y, pNext.x - pPrev.x),
+              span,
+              sampleHalfWidthAt(mid),
+              false,
             );
           }
           runStart = -1;
@@ -437,7 +480,7 @@ export function findRiverBridgeSpots(
         const t = denom < 1e-4 ? 0.5 : Math.abs(da) / denom;
         const x = a.x + (b.x - a.x) * t;
         const y = a.y + (b.y - a.y) * t;
-        pushBridge(x, y, Math.atan2(b.y - a.y, b.x - a.x));
+        pushBridge(x, y, Math.atan2(b.y - a.y, b.x - a.x), 96, sampleHalfWidthAt(i));
         break;
       }
     }

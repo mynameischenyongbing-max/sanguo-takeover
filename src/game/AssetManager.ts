@@ -1,6 +1,6 @@
 // 高清手绘精灵资源加载、受击白闪与自动骨骼分段（上下身/左右脚/马腿/车轮）缓存管理器
 
-export type SpriteCategory = 'heroes' | 'units' | 'buildings';
+export type SpriteCategory = 'heroes' | 'units' | 'buildings' | 'rigs';
 export type RigKind = 'humanoid' | 'cavalry' | 'siege';
 
 export interface SpriteRig {
@@ -79,6 +79,13 @@ const BUILDING_KEYS = [
   'citadel_huang',
 ] as const;
 
+const RIG_ATLAS_KEYS = [
+  'atlas_heroes',
+  'atlas_soldiers',
+  'atlas_mounts_siege',
+  'atlas_weapons',
+] as const;
+
 export function getAssetUrl(category: SpriteCategory, key: string): string {
   return `./assets/${category}/${key}.png`;
 }
@@ -154,9 +161,14 @@ export class AssetManager {
       }
     };
 
+    loadBatch('rigs', RIG_ATLAS_KEYS);
     loadBatch('heroes', HERO_KEYS);
     loadBatch('units', UNIT_KEYS);
     loadBatch('buildings', BUILDING_KEYS);
+  }
+
+  public areRigAtlasesReady(): boolean {
+    return RIG_ATLAS_KEYS.every((k) => this.loaded.has(`rigs/${k}`));
   }
 
   public get(category: SpriteCategory, key: string): HTMLImageElement | null {

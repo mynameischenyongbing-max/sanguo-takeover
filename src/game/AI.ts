@@ -336,5 +336,15 @@ export class AIController {
         this.capitalUpgradeCooldown = 28;
       }
     }
+
+    // 4. 中后期敌军 AI 同步锻造军械科技（Ⅱ / Ⅲ 阶），保证高阶兵团对抗张力
+    if (!isIntroStage && cfg.eco.gold >= 210 && cfg.eco.food >= 110) {
+      const tracks = ['infantry', 'ranged', 'cavalry'] as const;
+      for (const tr of tracks) {
+        if (game.upgradeArmory(tr, cfg.owner)) {
+          break;
+        }
+      }
+    }
   }
 }

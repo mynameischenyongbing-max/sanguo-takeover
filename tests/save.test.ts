@@ -147,4 +147,31 @@ describe('SaveData 存档与解锁系统', () => {
     expect(save.trueEndingUnlocked).toBe(true);
     expect(isLevelUnlocked(save, true1, levels)).toBe(true);
   });
+
+  it('开启开发者模式（devMode）可无损自由解锁全 16 关与终章，关闭后立即恢复真实存档锁定状态', () => {
+    const levels = makeSampleLevels();
+    const storage = createMemoryStorage();
+    const save = createDefaultSave();
+
+    const shu5 = levels.find((l) => l.id === 'shu_5')!;
+    const true1 = levels.find((l) => l.id === 'true_1')!;
+    expect(isLevelUnlocked(save, shu5, levels)).toBe(false);
+    expect(isLevelUnlocked(save, true1, levels)).toBe(false);
+
+    // 开启开发者模式：无需前置通关即可任选第 5 关与终章，且可持久化保存
+    save.settings.devMode = true;
+    writeSave(save, storage);
+    const loadedDev = loadSave(storage);
+    expect(loadedDev.settings.devMode).toBe(true);
+    expect(isLevelUnlocked(loadedDev, shu5, levels)).toBe(true);
+    expect(isLevelUnlocked(loadedDev, true1, levels)).toBe(true);
+
+    // 关闭开发者模式：不污染原存档 stars，立即恢复真实进度锁定
+    delete loadedDev.settings.devMode;
+    writeSave(loadedDev, storage);
+    const restored = loadSave(storage);
+    expect(restored.settings.devMode).toBeUndefined();
+    expect(isLevelUnlocked(restored, shu5, levels)).toBe(false);
+    expect(isLevelUnlocked(restored, true1, levels)).toBe(false);
+  });
 });

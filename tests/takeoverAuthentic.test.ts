@@ -173,4 +173,61 @@ describe('原版《城邦争霸》核心机制 ×《三国演义》同盟与终�
       key: 'citadel_shu',
     });
   });
+
+  it('局内三系军械升阶（Ⅰ→Ⅱ→Ⅲ）、铁骑冲锋/长枪迎击蓄势与百战老兵金星 ★ 晋升闭环正常', () => {
+    const game = new Game();
+    game.startLevel('shu_2', 'shu', []); // 模板 B 含 t3 铁洲城 (armory 奇观)
+    game.screen = 'playing';
+    game.playerEco.gold = 900;
+    game.playerEco.food = 500;
+
+    // 1. 初始主城 Lv.1 且未占铁匠坊时，不可跨级锻造 Ⅱ 阶军械
+    expect(game.canUpgradeArmory('ranged', 'player').ok).toBe(false);
+
+    // 招募连弩兵、蜀骑兵与蜀枪兵
+    const capA = game.getCity('cap_a')!;
+    const bow = game.spawnUnitDirect(UNIT_MAP.shu_bow, 'player', 'shu', capA.x, capA.y, ['cap_a'])!;
+    const cav = game.spawnUnitDirect(UNIT_MAP.shu_cav, 'player', 'shu', capA.x, capA.y, ['cap_a'])!;
+    const spear = game.spawnUnitDirect(UNIT_MAP.shu_spear, 'player', 'shu', capA.x, capA.y, ['cap_a'])!;
+    const bowBaseAtk = bow.atk;
+    const cavBaseHp = cav.maxHp;
+
+    // 2. 占领铁匠坊据点 t3 后，直接解锁 Ⅱ 阶与 Ⅲ 阶军械锻造，且场上现存部队实时换装增强！
+    const armoryTown = game.getCity('t3')!;
+    armoryTown.owner = 'player';
+    armoryTown.isRuins = false;
+
+    expect(game.upgradeArmory('ranged', 'player')).toBe(true);
+    expect(game.getArmoryTier('player', 'ranged')).toBe(2);
+    expect(bow.armoryTier).toBe(2);
+    expect(bow.atk).toBeGreaterThan(bowBaseAtk);
+
+    expect(game.upgradeArmory('ranged', 'player')).toBe(true);
+    expect(game.getArmoryTier('player', 'ranged')).toBe(3);
+    expect(bow.armoryTier).toBe(3);
+
+    expect(game.upgradeArmory('cavalry', 'player')).toBe(true);
+    expect(cav.maxHp).toBeGreaterThan(cavBaseHp);
+
+    // 3. 骑兵奔袭冲锋 & 长枪迎击首刺生效，且脱战 2.2s 后自动重新蓄势
+    const cavStrike1 = cav.consumeStrikeInfo();
+    expect(cavStrike1.kind).toBe('charge');
+    expect(cavStrike1.mult).toBeCloseTo(2.1 + 0.25, 2);
+    expect(cav.consumeStrikeInfo().mult).toBe(1.0);
+    cav.inCombat = false;
+    cav.tickStatus(2.3, false);
+    expect(cav.consumeStrikeInfo().kind).toBe('charge');
+
+    const spearStrike = spear.consumeStrikeInfo();
+    expect(spearStrike.kind).toBe('brace');
+    expect(spearStrike.mult).toBeCloseTo(1.65, 2);
+
+    // 4. 百战老兵金星 ★ 晋升：累计杀敌 2 人或造成 >= 240 伤害后自动晋升并强化属性
+    const atkBeforeVet = bow.atk;
+    const hpBeforeVet = bow.maxHp;
+    bow.recordCombatDamage(250);
+    expect(bow.isVeteran).toBe(true);
+    expect(bow.atk).toBeGreaterThan(atkBeforeVet);
+    expect(bow.maxHp).toBeGreaterThan(hpBeforeVet);
+  });
 });

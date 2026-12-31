@@ -137,6 +137,9 @@ export interface DecreeBonuses {
 }
 
 export function getTotalDecreePoints(save: SaveData): number {
+  if (save.settings?.devMode) {
+    return DECREES.reduce((sum, d) => sum + d.maxRank * d.costPerRank, 0);
+  }
   const totalStars = Object.values(save.stars).reduce((a, b) => a + b, 0);
   // 赠送 1 点初始令符，让新玩家开局即可体验条令配点，每获得 1 颗星再 +1 点
   return 1 + totalStars;

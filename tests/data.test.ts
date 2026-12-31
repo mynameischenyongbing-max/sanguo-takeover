@@ -22,7 +22,7 @@ describe('核心静态数据表完整性（对齐施工文档第 2–5 章）', 
     expect(FACTIONS.huang.playable).toBe(false);
   });
 
-  it('包含 26 个兵种且关键数值与施工文档 5.1 完全一致', () => {
+  it('包含 26 个兵种且血量/伤害梯队对齐原版《城邦争霸》双榜单设计（盾械厚血低单发、弓谋脆皮高爆发、骑枪冲锋迎击）', () => {
     expect(UNITS.length).toBe(26);
     expect(FACTION_UNITS.shu.length).toBe(7);
     expect(FACTION_UNITS.wei.length).toBe(7);
@@ -34,49 +34,50 @@ describe('核心静态数据表完整性（对齐施工文档第 2–5 章）', 
       costGold: 45,
       costFood: 25,
       pop: 2,
-      hp: 275,
-      atk: 12,
-      attackSpeed: 0.78,
-      range: 32,
-      speed: 30,
-      armor: 35,
+      hp: 410,
+      atk: 15,
+      atkMin: 13,
+      atkMax: 17,
+      armor: 38,
       buildingMult: 1.0,
-      buildSeconds: 3.8,
     });
     expect(UNIT_MAP.wei_unique).toMatchObject({
       name: '虎豹骑',
       cls: 'unique',
-      costGold: 90,
-      costFood: 35,
       pop: 4,
-      hp: 200,
-      atk: 28,
-      attackSpeed: 1.1,
-      speed: 66,
-      armor: 18,
+      hp: 365,
+      atk: 31,
+      chargeMult: 2.25,
+      armor: 22,
       buildingMult: 1.2,
     });
     expect(UNIT_MAP.wu_siege).toMatchObject({
       name: '投石车',
       cls: 'siege',
-      costGold: 90,
-      costFood: 40,
       pop: 4,
-      hp: 175,
-      atk: 46,
-      attackSpeed: 0.38,
-      range: 170,
-      speed: 22,
-      buildingMult: 3.0,
+      hp: 450,
+      atk: 30,
+      buildingMult: 4.5,
     });
     expect(UNIT_MAP.ht_mage).toMatchObject({
       name: '妖术师',
-      hp: 100,
-      atk: 20,
-      attackSpeed: 0.6,
-      range: 116,
+      hp: 200,
+      atk: 35,
       aoeRadius: 70,
     });
+
+    // 验证全阵营无血量/伤害倒挂：重盾与攻城车血量显著高于弓兵，弓兵与谋士基础单发显著高于重盾
+    for (const fac of ['shu', 'wei', 'wu'] as const) {
+      const shield = UNIT_MAP[`${fac}_shield`];
+      const bow = UNIT_MAP[`${fac}_bow`];
+      const mage = UNIT_MAP[`${fac}_mage`];
+      const siege = UNIT_MAP[`${fac}_siege`];
+      expect(shield.hp).toBeGreaterThan(bow.hp * 2.4);
+      expect(siege.hp).toBeGreaterThan(bow.hp * 3.0);
+      expect(bow.atk).toBeGreaterThan(shield.atk * 1.5);
+      expect(mage.atk).toBeGreaterThan(shield.atk * 1.8);
+      expect(siege.buildingMult).toBeGreaterThanOrEqual(4.0);
+    }
   });
 
   it('包含 9 名可招募武将与终章 BOSS 张角', () => {

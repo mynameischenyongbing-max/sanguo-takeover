@@ -42,6 +42,9 @@ export interface FactionDef {
   playable: boolean;
 }
 
+export type ArmoryTrack = 'infantry' | 'ranged' | 'cavalry';
+export type ArmoryTierMap = Record<ArmoryTrack, 1 | 2 | 3>;
+
 export interface UnitDef {
   id: string;
   name: string;
@@ -52,6 +55,12 @@ export interface UnitDef {
   pop: number;
   hp: number;
   atk: number;
+  /** 浮动伤害下限（参照原版《城邦争霸》阵营方差设计） */
+  atkMin?: number;
+  /** 浮动伤害上限（参照原版《城邦争霸》巅峰伤害梯度） */
+  atkMax?: number;
+  /** 骑兵奔袭冲锋 / 长枪迎击首击爆发倍率 */
+  chargeMult?: number;
   attackSpeed: number;
   range: number;
   speed: number;
@@ -328,7 +337,7 @@ export interface SaveData {
   trueEndingUnlocked: boolean;
   /** 局外「军政条令」兵法科技树配点（id -> 等级） */
   decrees: Record<string, number>;
-  settings: { speed: 1 | 2 | 3; muted: boolean };
+  settings: { speed: 1 | 2 | 3; muted: boolean; devMode?: boolean };
 }
 
 export interface BattleResult {

@@ -109,6 +109,7 @@ export function loadSave(storage?: Storage): SaveData {
       settings: {
         speed,
         muted: Boolean(parsed.settings?.muted),
+        ...(parsed.settings?.devMode ? { devMode: true } : {}),
       },
     };
   } catch {
@@ -189,6 +190,9 @@ export function isLevelUnlocked(
   level: LevelDef,
   allLevels: LevelDef[],
 ): boolean {
+  if (save.settings?.devMode) {
+    return true;
+  }
   if (level.campaign === 'true') {
     return save.trueEndingUnlocked;
   }

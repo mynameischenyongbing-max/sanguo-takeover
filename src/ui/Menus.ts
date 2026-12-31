@@ -196,9 +196,37 @@ export class MenusView {
           break;
         case 'pick-campaign': {
           const camp = btn.dataset.campaign as 'shu' | 'wei' | 'wu' | 'true';
-          if (camp === 'true' && !this.game.save.trueEndingUnlocked) return;
+          if (
+            camp === 'true' &&
+            !this.game.save.trueEndingUnlocked &&
+            !this.game.isDevMode
+          ) {
+            return;
+          }
           this.game.openCampaign(camp);
           this.syncCampaignSelection(camp);
+          this.render();
+          break;
+        }
+        case 'toggle-dev-mode': {
+          this.game.toggleDevMode();
+          this.syncHeroPool(this.game.selectedCampaign);
+          this.render();
+          break;
+        }
+        case 'dev-jump-level': {
+          const lid = btn.dataset.levelId;
+          const lv = lid ? LEVEL_MAP[lid] : undefined;
+          if (!lv) return;
+          if (!this.game.isDevMode) {
+            this.game.toggleDevMode(true);
+          }
+          this.showAtlas = false;
+          this.showDecrees = false;
+          this.showGuide = false;
+          this.game.openCampaign(lv.campaign);
+          this.selectedLevelId = lv.id;
+          this.syncHeroPool(lv.campaign);
           this.render();
           break;
         }
@@ -284,12 +312,21 @@ export class MenusView {
 
   private syncCampaignSelection(camp: 'shu' | 'wei' | 'wu' | 'true'): void {
     const campLevels = LEVELS.filter((l) => l.campaign === camp);
-    const unlocked = campLevels.filter((l) =>
-      isLevelUnlocked(this.game.save, l, LEVELS),
-    );
-    const latest = unlocked[unlocked.length - 1] ?? campLevels[0];
-    if (latest) {
-      this.selectedLevelId = latest.id;
+    if (this.game.isDevMode) {
+      const firstUncleared =
+        campLevels.find((l) => (this.game.save.stars[l.id] ?? 0) === 0) ??
+        campLevels[0];
+      if (firstUncleared) {
+        this.selectedLevelId = firstUncleared.id;
+      }
+    } else {
+      const unlocked = campLevels.filter((l) =>
+        isLevelUnlocked(this.game.save, l, LEVELS),
+      );
+      const latest = unlocked[unlocked.length - 1] ?? campLevels[0];
+      if (latest) {
+        this.selectedLevelId = latest.id;
+      }
     }
     this.syncHeroPool(camp);
   }
@@ -305,6 +342,9 @@ export class MenusView {
   private getSelectableHeroIds(camp: 'shu' | 'wei' | 'wu' | 'true'): string[] {
     if (camp === 'true') {
       return HEROES.map((h) => h.id);
+    }
+    if (this.game.isDevMode) {
+      return HEROES.filter((h) => h.faction === camp).map((h) => h.id);
     }
     return this.game.save.unlockedHeroes[camp] ?? [];
   }
@@ -385,6 +425,9 @@ export class MenusView {
             <button class="primary-btn big-btn" data-action="go-campaigns">进入战役征伐</button>
             <div class="title-sub-actions">
               <button class="secondary-btn guide-btn" data-action="open-guide">📖 玩法指南</button>
+              <button class="secondary-btn dev-mode-btn ${this.game.isDevMode ? 'active' : ''}" data-action="toggle-dev-mode" title="开启后可自由选择全部 4 条战役、16 个关卡、全名将与全兵种（关闭即恢复原存档进度）">
+                🛠 开发者模式：${this.game.isDevMode ? '已开启' : '关'}
+              </button>
               ${
                 this.confirmReset
                   ? `<div class="reset-confirm">
@@ -429,8 +472,8 @@ export class MenusView {
               <p>三线战役遵循《三国演义》各自走向不同终局：既有三方混战、曹魏独战天下联军，也有<b>赤壁/长坂「孙刘同盟」友军 AI 城池与你并肩发兵夹击强敌</b>！通关高星可获取令符升级局外<b>「📜 军政条令」</b>。</p>
             </div>
             <div class="guide-card full">
-              <div class="guide-card-title">⌨ 五、全套键位控制速查</div>
-              <p><b>城建征兵：</b><b>B</b> 展开/轮换己方城池 ｜ <b>1–7</b> 招募兵团 ｜ <b>C</b> 升级选中城池 ｜ <b>Z / X / V</b> 快捷建农庄/矿坊/石碑 ｜ <b>F</b> 建城旁箭楼<br/><b>军团法术：</b><b>Q–T</b> 施放五法术 ｜ <b>G</b> 终极禁咒天火陨星 ｜ <b>Y / U</b> 名将出阵与绝技 ｜ <b>F1</b> 选将 ｜ <b>F2</b> 全军 ｜ <b>F3</b> 选本城兵 ｜ <b>H / S</b> 原地驻守 ｜ <b>Tab</b> 倍速 ｜ <b>Space</b> 暂停</p>
+              <div class="guide-card-title">⌨ 五、军械升阶、老兵金星 ★ 与全套键位</div>
+              <p><b>军械与晋升：</b>城池升 Lv.2/Lv.3 或占领【⚒铁匠坊】后，按 <b>8 / 9 / 0</b> 可将<b>步兵甲刃 / 弓谋奇械 / 铁骑鞍铠</b>锻造至 Ⅱ / Ⅲ 阶；部队杀敌建功会自动晋升<b>「★ 百战精锐」</b>点亮圆章大金星！<br/><b>快捷指令：</b><b>B</b> 轮换城池 ｜ <b>1–7</b> 征兵 ｜ <b>C</b> 升城 ｜ <b>Z/X/V</b> 农庄/矿坊/石碑 ｜ <b>F</b> 建箭楼 ｜ <b>Q–T / G</b> 法术与禁咒 ｜ <b>Y/U</b> 名将 ｜ <b>F1/F2/F3</b> 选军 ｜ <b>H/S</b> 驻守修整 ｜ <b>Tab</b> 倍速</p>
             </div>
           </div>
           <div class="guide-footer">
@@ -510,6 +553,19 @@ export class MenusView {
         ? `<div class="true-banner">❖ 洛阳观星台异动频生——通关蜀、魏、吴全部 15 关（当前 ${clearedNormal}/15）即可解封第四面「黄天余烬」终极战旗。</div>`
         : '';
 
+    const devQuickBarHtml = this.game.isDevMode
+      ? `<div class="dev-quick-jump-bar">
+          <span class="dev-tag">🛠 开发者全关直选：</span>
+          ${LEVELS.map((lv) => {
+            const label =
+              lv.campaign === 'true'
+                ? '终·洛阳'
+                : `${lv.campaign === 'shu' ? '蜀' : lv.campaign === 'wei' ? '魏' : '吴'}${lv.index}`;
+            return `<button class="dev-stage-chip ${lv.campaign}" data-action="dev-jump-level" data-level-id="${lv.id}" title="直达【${lv.name}】">${label}</button>`;
+          }).join('')}
+        </div>`
+      : '';
+
     const availPts = getAvailableDecreePoints(this.game.save);
     const totalConquered = WORLD_PROVINCES.filter(
       (p) => (this.game.save.stars[p.levelId] ?? 0) >= 1,
@@ -519,12 +575,13 @@ export class MenusView {
         <div class="panel-top">
           <h2>天下三分 · 选择演义征伐路线</h2>
           <div class="panel-top-actions">
+            <button class="secondary-btn dev-mode-btn ${this.game.isDevMode ? 'active' : ''}" data-action="toggle-dev-mode" title="自由解锁全四线战役、16 关、全名将与全兵种（无损切换）">🛠 开发者选关：${this.game.isDevMode ? '开' : '关'}</button>
             <button class="secondary-btn atlas-entry-btn" data-action="open-atlas">🗺 九州全图（已克 ${totalConquered}/16）</button>
             <button class="primary-btn decree-entry-btn" data-action="open-decrees">📜 军政条令${availPts > 0 ? `（可用 ${availPts} 令）` : ''}</button>
             <button class="secondary-btn" data-action="go-menu">返回标题</button>
           </div>
         </div>
-        ${hintBanner}
+        ${devQuickBarHtml || hintBanner}
         <div class="spear-crossbar">
           <span class="spear-finial left">◆</span>
           <div class="spear-shaft"></div>
@@ -534,7 +591,7 @@ export class MenusView {
           ${makeHangingBanner('shu', FACTIONS.shu.color, false)}
           ${makeHangingBanner('wei', FACTIONS.wei.color, false)}
           ${makeHangingBanner('wu', FACTIONS.wu.color, false)}
-          ${makeHangingBanner('true', FACTIONS.huang.color, !this.game.save.trueEndingUnlocked)}
+          ${makeHangingBanner('true', FACTIONS.huang.color, !this.game.save.trueEndingUnlocked && !this.game.isDevMode)}
         </div>
       </div>
     `;
@@ -660,6 +717,7 @@ export class MenusView {
         <div class="panel-top">
           <h2>${story.title} · 浮空九州征伐图</h2>
           <div class="panel-top-actions">
+            <button class="secondary-btn dev-mode-btn ${this.game.isDevMode ? 'active' : ''}" data-action="toggle-dev-mode" title="开启后可直接点击九州大陆任意疆域城堡（含跨阵营与终章）自由选关">🛠 开发者选关：${this.game.isDevMode ? '开' : '关'}</button>
             <button class="secondary-btn atlas-entry-btn" data-action="open-atlas" data-level-id="${activeLv.id}" data-atlas-mode="xray">🔍 透视十六关共址脉络</button>
             <button class="primary-btn decree-entry-btn" data-action="open-decrees">📜 军政条令${availPts > 0 ? `（可用 ${availPts} 令）` : ''}</button>
             <button class="secondary-btn" data-action="go-campaigns">返回旌旗阵营</button>
@@ -1410,6 +1468,7 @@ export class MenusView {
         <div class="modal-btn-col">
           <button class="primary-btn" data-action="resume">继续战斗</button>
           <button class="secondary-btn" data-action="open-guide">📖 玩法指南</button>
+          <button class="secondary-btn dev-mode-btn ${this.game.isDevMode ? 'active' : ''}" data-action="toggle-dev-mode">🛠 开发者选关：${this.game.isDevMode ? '已开启' : '关'}</button>
           <button class="secondary-btn" data-action="restart">重开本关</button>
           <button class="secondary-btn" data-action="back-level-select">返回关卡选择</button>
           <button class="secondary-btn" data-action="go-campaigns">返回战役选择</button>

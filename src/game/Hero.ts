@@ -402,7 +402,11 @@ export class BossZhangJiaoController {
       const step = boss.getEffectiveSpeed() * dt;
       boss.x += (dx / distToCap) * step;
       boss.y += (dy / distToCap) * step;
-      boss.facing = dx >= 0 ? 1 : -1;
+      boss.isMovingNow = step > 0.04;
+      boss.travelDist += step;
+      if (Math.abs(dx) > 0.25) {
+        boss.facing = dx >= 0 ? 1 : -1;
+      }
     }
 
     // 每 15s 对 250px 内最多 5 名非己方敌对单位各造成 80 伤害

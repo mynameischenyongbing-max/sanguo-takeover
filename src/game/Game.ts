@@ -1,6 +1,8 @@
 import type {
   ActiveEffectVisual,
   ActiveZoneEffect,
+  ArmoryTierMap,
+  ArmoryTrack,
   BattleResult,
   BuildingType,
   DialogueSession,
@@ -29,7 +31,12 @@ import {
 import { LEVELS, LEVEL_MAP } from '../data/levels';
 import { LANDMARK_INFO, MAP_TEMPLATE_MAP } from '../data/maps';
 import { computeNeighborSupplyBonus } from '../data/worldMap';
-import { FACTION_UNITS, UNIT_MAP } from '../data/units';
+import {
+  ARMORY_TRACKS,
+  FACTION_UNITS,
+  UNIT_MAP,
+  getArmoryTrackForUnit,
+} from '../data/units';
 import { BOSS_ZHANG_JIAO, HEROES, HERO_MAP, HERO_RESPAWN_COST } from '../data/heroes';
 import { FORBIDDEN_OBELISK_SPELL, SPELL_MAP, getFactionSpells } from '../data/spells';
 import { LEVEL_STORIES } from '../data/story';
@@ -137,6 +144,12 @@ export class Game {
   public treasures: TreasureChestState[] = [];
   /** 当前战局生效的军政条令全局加成快照 */
   public decreeBonuses: DecreeBonuses = computeDecreeBonuses({}, 'shu');
+  /** 局内三系军械锻造阶数（步兵甲刃 / 弓谋奇械 / 铁骑鞍铠：Ⅰ → Ⅱ → Ⅲ） */
+  public armoryTiers: Record<'player' | 'enemy' | 'enemy2', ArmoryTierMap> = {
+    player: { infantry: 1, ranged: 1, cavalry: 1 },
+    enemy: { infantry: 1, ranged: 1, cavalry: 1 },
+    enemy2: { infantry: 1, ranged: 1, cavalry: 1 },
+  };
   /** 九州大舆图相邻已收复疆域提供的「驰道贯通」开局补给 */
   public connectedSupplyNeighbors: ReturnType<
     typeof computeNeighborSupplyBonus
@@ -234,6 +247,24 @@ export class Game {
     this.notifyUI();
   }
 
+  public get isDevMode(): boolean {
+    return Boolean(this.save.settings.devMode);
+  }
+
+  /** 开启/关闭开发者自由选关模式（无损覆盖：关闭后立即恢复真实存档解锁进度） */
+  public toggleDevMode(force?: boolean): boolean {
+    const next = force ?? !this.isDevMode;
+    if (next) {
+      this.save.settings.devMode = true;
+    } else {
+      delete this.save.settings.devMode;
+    }
+    this.persistSave();
+    this.emitSound('click');
+    this.notifyUI();
+    return next;
+  }
+
   public setScreen(screen: GameScreenState): void {
     this.screen = screen;
     this.targeting = null;
@@ -241,7 +272,9 @@ export class Game {
   }
 
   public openCampaign(campaign: 'shu' | 'wei' | 'wu' | 'true'): void {
-    if (campaign === 'true' && !this.save.trueEndingUnlocked) return;
+    if (campaign === 'true' && !this.save.trueEndingUnlocked && !this.isDevMode) {
+      return;
+    }
     this.selectedCampaign = campaign;
     this.screen = 'level_select';
     this.emitSound('click');
@@ -380,7 +413,7 @@ export class Game {
 
   public getAvailableUnitsForTab(tab: PlayableFactionId): UnitDef[] {
     const all = Object.values(UNIT_MAP).filter((u) => u.faction === tab);
-    if (this.level.campaign === 'true') {
+    if (this.level.campaign === 'true' || this.isDevMode) {
       return all;
     }
     const unlocked = new Set(this.save.unlockedUnits[tab] ?? []);
@@ -429,6 +462,11 @@ export class Game {
     this.selectedBuildPlot = null;
     this.cityPanelOpen = false;
     this.obeliskUnlockedAnnounced = false;
+    this.armoryTiers = {
+      player: { infantry: 1, ranged: 1, cavalry: 1 },
+      enemy: { infantry: 1, ranged: 1, cavalry: 1 },
+      enemy2: { infantry: 1, ranged: 1, cavalry: 1 },
+    };
     this.repairSparkTimer = 0;
     this.tutorialDismissed = false;
     this.playerTotalQueuedUnits = 0;
@@ -572,13 +610,13 @@ export class Game {
       this.units.push(boss);
     }
 
-    // 4.5 初始化路旁守卫军饷宝箱（致敬原版财宝机制：清卫拾取可逆转兵力/经济差距）
+    // 4.5 初始化路旁守卫军饷宝箱（致敬原版食人魔财宝机制：高血温和伤害守卫，清卫拾取可逆转兵力/经济差距）
     if (this.template.treasures) {
       for (const tr of this.template.treasures) {
         this.treasures.push({ def: tr, opened: false, openedBy: null });
-        const guardCount =
-          lv.campaign !== 'true' && lv.index === 1 ? Math.min(1, tr.guards) : tr.guards;
-        const guardScale = lv.campaign !== 'true' && lv.index === 1 ? 0.65 : 0.9;
+        const isFirstIntro = lv.campaign !== 'true' && lv.index === 1;
+        const guardCount = isFirstIntro ? Math.min(1, tr.guards) : tr.guards;
+        const guardScale = isFirstIntro ? 0.78 : 1.0;
         for (let g = 0; g < guardCount; g++) {
           const ang = (g / Math.max(1, guardCount)) * Math.PI * 2 + 0.6;
           const gx = tr.x + Math.cos(ang) * 20;
@@ -593,6 +631,16 @@ export class Game {
             ['cap_a'],
             guardScale,
           );
+          if (!isFirstIntro) {
+            // 对齐原版 OGRE 食人魔（高血量肉桩、10–15 温和低攻击）
+            const ogreHp = Math.round(280 * Math.min(1.35, Math.max(0.85, lv.difficulty)));
+            guard.maxHp = ogreHp;
+            guard.hp = ogreHp;
+            guard.armor = 14;
+            guard.atkMin = 10;
+            guard.atkMax = 15;
+            guard.atk = 13;
+          }
           guard.isGarrison = true;
           guard.homeCityId = tr.id;
           guard.isTreasureGuard = true;
@@ -872,6 +920,124 @@ export class Game {
       this.notifyUI();
     }
     return ok;
+  }
+
+  public getArmoryTier(owner: Owner, track: ArmoryTrack): 1 | 2 | 3 {
+    if (owner === 'neutral') return 1;
+    return this.armoryTiers[owner][track];
+  }
+
+  public canUpgradeArmory(
+    track: ArmoryTrack,
+    owner: 'player' | 'enemy' | 'enemy2' = 'player',
+  ): { ok: boolean; nextTier: 2 | 3 | null; reason?: string } {
+    const cur = this.armoryTiers[owner][track];
+    if (cur >= 3) {
+      return { ok: false, nextTier: null, reason: '已达 Ⅲ 阶巅峰' };
+    }
+    const nextTier = (cur + 1) as 2 | 3;
+    let maxCityLv = 1;
+    let hasArmoryLandmark = false;
+    for (const c of this.cities) {
+      if (c.owner !== owner || c.type === 'tower_slot' || !c.isOperational) {
+        continue;
+      }
+      if (c.level > maxCityLv) maxCityLv = c.level;
+      if (c.landmark === 'armory') hasArmoryLandmark = true;
+    }
+
+    if (nextTier === 2 && maxCityLv < 2 && !hasArmoryLandmark) {
+      return {
+        ok: false,
+        nextTier,
+        reason: '需先将任一城池升至 Lv.2 或占领【⚒铁匠坊】',
+      };
+    }
+    if (nextTier === 3 && maxCityLv < 3 && !hasArmoryLandmark) {
+      return {
+        ok: false,
+        nextTier,
+        reason: '需将城池升至 Lv.3 或占领【⚒铁匠坊】方可锻造 Ⅲ 阶神兵',
+      };
+    }
+
+    const spec = ARMORY_TRACKS[track].tiers[nextTier];
+    const eco =
+      owner === 'player'
+        ? this.playerEco
+        : owner === 'enemy'
+          ? this.enemyEco
+          : this.enemyEco2;
+    if (!eco.canAfford(spec.gold, spec.food)) {
+      return {
+        ok: false,
+        nextTier,
+        reason: `资源不足（需 ${spec.gold}金 ${spec.food}粮）`,
+      };
+    }
+    return { ok: true, nextTier };
+  }
+
+  public upgradeArmory(
+    track: ArmoryTrack,
+    owner: 'player' | 'enemy' | 'enemy2' = 'player',
+  ): boolean {
+    const check = this.canUpgradeArmory(track, owner);
+    if (!check.ok || !check.nextTier) return false;
+    const spec = ARMORY_TRACKS[track].tiers[check.nextTier];
+    const eco =
+      owner === 'player'
+        ? this.playerEco
+        : owner === 'enemy'
+          ? this.enemyEco
+          : this.enemyEco2;
+    if (!eco.spend(spec.gold, spec.food)) return false;
+
+    this.armoryTiers[owner][track] = check.nextTier;
+    for (const u of this.units) {
+      if (
+        u.isAlive &&
+        u.owner === owner &&
+        !u.isHero &&
+        !u.isBoss &&
+        getArmoryTrackForUnit(u.def) === track
+      ) {
+        u.syncUpgrades(check.nextTier);
+        if (owner === 'player') {
+          this.spawnParticles(u.x, u.y - 12, 4, 'spark', '#ffe26a');
+        }
+      }
+    }
+
+    if (owner === 'player') {
+      const def = ARMORY_TRACKS[track];
+      const roman = check.nextTier === 2 ? 'Ⅱ' : 'Ⅲ';
+      this.pushToast(
+        `${def.icon} ${def.name}晋升 ${roman} 阶！`,
+        spec.summary,
+        '人和',
+      );
+      this.emitSound('event');
+      this.notifyUI();
+    }
+    return true;
+  }
+
+  private announceVeteranIfPromoted(u: UnitEntity | null | undefined): void {
+    if (!u || !u.veteranJustPromoted) return;
+    u.veteranJustPromoted = false;
+    this.addVfx({
+      kind: 'impact',
+      x: u.x,
+      y: u.y - 6,
+      radius: 30,
+      color: '#ffe055',
+      duration: 0.38,
+    });
+    if (u.owner === 'player') {
+      this.addFloatingText(u.x, u.y - 36, '★ 晋升精锐', '#ffe45e', 1.16);
+      this.spawnParticles(u.x, u.y - 14, 5, 'spark', '#ffe45e');
+    }
   }
 
   public buildTowerAt(slotId: string): boolean {
@@ -1494,8 +1660,10 @@ export class Game {
       u.waypointIndex = 0;
       u.targetUnitId = null;
       u.targetCityId = null;
-      if (wps.length > 0 && Math.abs(wps[0].x - u.x) > 1) {
-        u.facing = wps[0].x >= u.x ? 1 : -1;
+      const lookWp =
+        wps.find((p) => Math.hypot(p.x - u.x, p.y - u.y) > 10) ?? goal;
+      if (Math.abs(lookWp.x - u.x) > 1) {
+        u.facing = lookWp.x >= u.x ? 1 : -1;
       }
     }
 
@@ -1573,9 +1741,12 @@ export class Game {
       statScale,
     );
     if (owner === 'player' && this.decreeBonuses.unitHpMult > 1) {
-      unit.maxHp = Math.round(unit.maxHp * this.decreeBonuses.unitHpMult);
-      unit.hp = unit.maxHp;
+      unit.externalHpMult = this.decreeBonuses.unitHpMult;
     }
+    const track = getArmoryTrackForUnit(def);
+    const tier = track ? this.getArmoryTier(owner, track) : 1;
+    unit.syncUpgrades(tier);
+    unit.hp = unit.maxHp;
     this.assignCurvedPath(unit, path);
     this.units.push(unit);
     return unit;
@@ -2674,8 +2845,8 @@ export class Game {
 
         if (targetUnit && targetUnit.isAlive && u.fearRemaining <= 0) {
           const d = Math.hypot(targetUnit.x - u.x, targetUnit.y - u.y);
-          u.facing = targetUnit.x >= u.x ? 1 : -1;
           if (d <= effRange) {
+            u.facing = targetUnit.x >= u.x ? 1 : -1;
             u.inCombat = true;
             if (u.attackCooldown <= 0) {
               this.performUnitAttack(
@@ -2705,8 +2876,8 @@ export class Game {
 
         if (targetCity && targetCity.isOperational && u.fearRemaining <= 0) {
           const d = Math.hypot(targetCity.x - u.x, targetCity.y - u.y);
-          u.facing = targetCity.x >= u.x ? 1 : -1;
           if (d <= effRange + 46) {
+            u.facing = targetCity.x >= u.x ? 1 : -1;
             u.inCombat = true;
             if (u.attackCooldown <= 0) {
               this.performUnitAttack(
@@ -2744,8 +2915,8 @@ export class Game {
 
       if (targetUnit && targetUnit.isAlive && u.fearRemaining <= 0) {
         const d = Math.hypot(targetUnit.x - u.x, targetUnit.y - u.y);
-        u.facing = targetUnit.x >= u.x ? 1 : -1;
         if (d <= effRange) {
+          u.facing = targetUnit.x >= u.x ? 1 : -1;
           u.inCombat = true;
           if (u.attackCooldown <= 0) {
             this.performUnitAttack(
@@ -2790,8 +2961,8 @@ export class Game {
 
       if (targetCity && targetCity.isOperational && u.fearRemaining <= 0) {
         const d = Math.hypot(targetCity.x - u.x, targetCity.y - u.y);
-        u.facing = targetCity.x >= u.x ? 1 : -1;
         if (d <= effRange + 46) {
+          u.facing = targetCity.x >= u.x ? 1 : -1;
           u.inCombat = true;
           if (u.attackCooldown <= 0) {
             this.performUnitAttack(
@@ -2954,17 +3125,27 @@ export class Game {
     const nx = u.x + (dx / dist) * step;
     const ny = u.y + (dy / dist) * step;
     // 强制全兵种严格贴合非等宽道路路面、局部空旷战区与城池广场（绝不踏上路外草坪）
+    const prevX = u.x;
+    const prevY = u.y;
     const clamped = clampPointToRoadNetwork(
       this.template,
       this.level.theme,
       nx,
       ny,
     );
-    const moved = Math.hypot(clamped.x - u.x, clamped.y - u.y);
+    const moved = Math.hypot(clamped.x - prevX, clamped.y - prevY);
     u.x = clamped.x;
     u.y = clamped.y;
     u.isMovingNow = moved > 0.04;
-    u.facing = dx >= 0 ? 1 : -1;
+    if (u.isMovingNow) {
+      u.travelDist += moved;
+    }
+    const actualDx = clamped.x - prevX;
+    if (Math.abs(actualDx) > 0.12) {
+      u.facing = actualDx > 0 ? 1 : -1;
+    } else if (Math.abs(dx) > 0.5) {
+      u.facing = dx > 0 ? 1 : -1;
+    }
 
     // 骑兵奔驰扬起轻量马蹄尘土（受粒子上限保护，不影响 200 单位帧耗时）
     if (
@@ -3029,7 +3210,8 @@ export class Game {
     const effAtkSpeed = attacker.getEffectiveAttackSpeed(globalAtkSpeedMult);
     attacker.attackCooldown = 1 / effAtkSpeed;
 
-    let dmgMult = globalAtkMult * attacker.consumeAttackMultiplier();
+    const strike = attacker.consumeStrikeInfo();
+    let dmgMult = globalAtkMult * strike.mult;
     if (attacker.owner === 'player') {
       if (attacker.def.cls === 'siege') dmgMult *= this.events.siegeAtkMult;
       if (attacker.isHero) dmgMult *= this.events.heroAtkMult;
@@ -3071,13 +3253,21 @@ export class Game {
     }
 
     const triggerFifthAoe = attacker.onAttackPerformed();
+    const rolledAtk =
+      attacker.isHero || attacker.isBoss ? attacker.atk : attacker.rollDamage();
 
     if (attacker.isRanged) {
       const tx = targetUnit ? targetUnit.x : targetCity!.x;
       const ty = targetUnit ? targetUnit.y : targetCity!.y;
-      const isFire = attacker.def.id === 'wu_mage' || attacker.heroId === 'zhou_yu';
+      const isPoisonArrow = attacker.def.special === 'poison_arrow_6_2s';
+      const isFire =
+        attacker.def.id === 'wu_mage' ||
+        attacker.def.id === 'wu_siege' ||
+        attacker.heroId === 'zhou_yu';
       const fireBoost =
-        attacker.owner === 'player' && isFire && this.hasAliveHero('zhou_yu')
+        attacker.owner === 'player' &&
+        (isFire || isPoisonArrow) &&
+        this.hasAliveHero('zhou_yu')
           ? 1.25
           : 1.0;
 
@@ -3088,7 +3278,17 @@ export class Game {
             ? 0.25
             : 0;
       const burnDps =
-        attacker.def.special === 'burn_4_per_sec_3s' ? 4 * fireBoost : 0;
+        attacker.def.special === 'burn_4_per_sec_3s'
+          ? 6 * fireBoost
+          : isPoisonArrow
+            ? 6 * fireBoost
+            : 0;
+      const burnDuration =
+        attacker.def.special === 'burn_4_per_sec_3s'
+          ? 3.0
+          : isPoisonArrow
+            ? 2.0
+            : 0;
 
       this.projectiles.push(
         new ProjectileEntity({
@@ -3100,7 +3300,7 @@ export class Game {
           targetY: ty,
           targetUnitId: targetUnit?.id ?? null,
           targetCityId: targetCity?.id ?? null,
-          damage: attacker.atk,
+          damage: rolledAtk,
           attackerCls: attacker.def.cls,
           buildingMult: attacker.buildingMult,
           damageMult: dmgMult * fireBoost,
@@ -3110,16 +3310,20 @@ export class Game {
           slowPct,
           slowDuration: slowPct > 0 ? 2.0 : 0,
           burnDps,
-          burnDuration: burnDps > 0 ? 3.0 : 0,
+          burnDuration,
           isFire,
           color:
             attacker.def.cls === 'siege'
-              ? '#7c6f64'
+              ? isFire
+                ? '#ff7830'
+                : '#7c6f64'
               : isFire
                 ? '#ff6b22'
-                : attacker.def.cls === 'mage'
-                  ? '#7cb8ff'
-                  : '#f2d98c',
+                : isPoisonArrow
+                  ? '#9cf558'
+                  : attacker.def.cls === 'mage'
+                    ? '#7cb8ff'
+                    : '#f2d98c',
           kind:
             attacker.def.cls === 'siege'
               ? 'boulder'
@@ -3134,58 +3338,96 @@ export class Game {
       return;
     }
 
-    // 近战立即结算（带刀光/枪芒、受击击退微颤、金铁火花与克制暴击飘字）
+    // 近战立即结算（带铁骑冲锋、长枪迎击、刀光/枪芒、受击击退微颤与老兵金星晋升）
     if (targetUnit) {
       const counter = getCounterMultiplier(attacker.def.cls, targetUnit.def.cls);
       const targetArmor = targetUnit.getEffectiveArmor(
         this.getExtraArmorForUnit(targetUnit, hasZhuge, playerCities),
       );
-      const dmg = calculateDamage(attacker.atk, counter, 1.0, targetArmor, dmgMult);
+      const dmg = calculateDamage(rolledAtk, counter, 1.0, targetArmor, dmgMult);
       const dx = targetUnit.x - attacker.x;
       const dy = targetUnit.y - attacker.y;
       const dLen = Math.max(1, Math.hypot(dx, dy));
       targetUnit.applyDamage(dmg, dx / dLen, dy / dLen);
+      attacker.recordCombatDamage(dmg);
 
-      // 兵刃挥砍/长枪突刺特效与撞击火花
       const isSpear =
         attacker.def.cls === 'spear' ||
         attacker.def.cls === 'cav' ||
+        attacker.def.id === 'wei_unique' ||
         attacker.heroId === 'zhang_fei' ||
         attacker.heroId === 'sun_ce';
       this.addVfx({
         kind: isSpear ? 'spear_thrust' : 'melee_arc',
         x: (attacker.x + targetUnit.x) * 0.5,
         y: (attacker.y + targetUnit.y) * 0.5 - 12,
-        radius: attacker.isHero ? 30 : 20,
+        radius:
+          strike.kind === 'charge'
+            ? 30
+            : strike.kind === 'brace'
+              ? 25
+              : attacker.isHero
+                ? 30
+                : 20,
         angle: Math.atan2(dy, dx),
-        color: counter > 1.05 || attacker.isHero ? '#ffe37a' : '#ffffff',
-        duration: 0.18,
+        color:
+          strike.kind === 'charge'
+            ? '#ffd644'
+            : strike.kind === 'brace'
+              ? '#9ef5ff'
+              : counter > 1.05 || attacker.isHero
+                ? '#ffe37a'
+                : '#ffffff',
+        duration: strike.kind !== 'normal' ? 0.24 : 0.18,
       });
       this.spawnParticles(
         targetUnit.x,
         targetUnit.y - 12,
-        counter > 1.05 || attacker.isHero ? 6 : 3,
+        strike.kind === 'charge' ? 8 : counter > 1.05 || attacker.isHero ? 6 : 3,
         'spark',
-        counter > 1.05 ? '#ffd652' : '#fff3cc',
-      );
-      if (meleePressBonus || counter > 1.05 || dmg >= 28 || attacker.isHero) {
-        const tag = meleePressBonus
-          ? `近身压制 -${dmg}`
+        strike.kind === 'charge'
+          ? '#ffd13b'
           : counter > 1.05
-            ? `克制 -${dmg}`
-            : `-${dmg}`;
+            ? '#ffd652'
+            : '#fff3cc',
+      );
+      if (
+        strike.kind !== 'normal' ||
+        meleePressBonus ||
+        counter > 1.05 ||
+        dmg >= 28 ||
+        attacker.isHero
+      ) {
+        const tag =
+          strike.kind === 'charge'
+            ? `冲锋 -${dmg}`
+            : strike.kind === 'brace'
+              ? `迎击 -${dmg}`
+              : meleePressBonus
+                ? `近身压制 -${dmg}`
+                : counter > 1.05
+                  ? `克制 -${dmg}`
+                  : `-${dmg}`;
         this.addFloatingText(
           targetUnit.x,
           targetUnit.y - 28,
           tag,
-          meleePressBonus
-            ? '#ff9d47'
-            : counter > 1.05
-              ? '#ffdf4d'
-              : attacker.owner === 'player'
-                ? '#ffffff'
-                : '#ff8c8c',
-          meleePressBonus || counter > 1.05 || attacker.isHero ? 1.18 : 0.92,
+          strike.kind === 'charge'
+            ? '#ffcf3d'
+            : strike.kind === 'brace'
+              ? '#9ef5ff'
+              : meleePressBonus
+                ? '#ff9d47'
+                : counter > 1.05
+                  ? '#ffdf4d'
+                  : attacker.owner === 'player'
+                    ? '#ffffff'
+                    : '#ff8c8c',
+          strike.kind === 'charge'
+            ? 1.24
+            : strike.kind === 'brace' || meleePressBonus || counter > 1.05 || attacker.isHero
+              ? 1.16
+              : 0.92,
         );
       }
 
@@ -3193,10 +3435,15 @@ export class Game {
         attacker.onKill();
       }
       if (triggerFifthAoe) {
+        const shockDmg = Math.round(
+          32 * (attacker.armoryTier === 3 ? 1.35 : attacker.armoryTier === 2 ? 1.18 : 1.0),
+        );
         for (const other of this.units) {
-          if (!other.isAlive || other.owner === attacker.owner) continue;
+          if (!other.isAlive || !this.isHostile(attacker.owner, other.owner)) continue;
           if (Math.hypot(other.x - targetUnit.x, other.y - targetUnit.y) <= 60) {
-            other.applyDamage(25);
+            other.applyDamage(shockDmg);
+            attacker.recordCombatDamage(shockDmg);
+            if (!other.isAlive) attacker.onKill();
           }
         }
         this.addVfx({
@@ -3208,10 +3455,11 @@ export class Game {
           duration: 0.3,
         });
       }
+      this.announceVeteranIfPromoted(attacker);
       this.emitSound('melee');
     } else if (targetCity) {
       const dmg = calculateDamage(
-        attacker.atk,
+        rolledAtk,
         1.0,
         attacker.buildingMult,
         targetCity.armor,
@@ -3264,11 +3512,14 @@ export class Game {
               p.damageMult * forestCover,
             );
             u.applyDamage(dmg);
+            const srcUnit = p.sourceUnitId ? this.findUnitById(p.sourceUnitId) : null;
+            srcUnit?.recordCombatDamage(dmg);
             if (p.slowPct > 0) u.applySlow(p.slowPct, p.slowDuration);
             if (p.burnDps > 0) u.applyBurn(p.burnDps, p.burnDuration);
-            if (!u.isAlive && p.sourceUnitId) {
-              this.findUnitById(p.sourceUnitId)?.onKill();
+            if (!u.isAlive && srcUnit) {
+              srcUnit.onKill();
             }
+            this.announceVeteranIfPromoted(srcUnit);
           }
         }
         if (p.targetCityId) {
@@ -3307,6 +3558,8 @@ export class Game {
           p.damageMult * forestCover,
         );
         tracked.applyDamage(dmg, Math.cos(p.angle), Math.sin(p.angle));
+        const srcUnit = p.sourceUnitId ? this.findUnitById(p.sourceUnitId) : null;
+        srcUnit?.recordCombatDamage(dmg);
         this.spawnParticles(tracked.x, tracked.y - 10, 3, 'spark', p.color);
         if (counter > 1.05 || dmg >= 22) {
           this.addFloatingText(
@@ -3319,9 +3572,10 @@ export class Game {
         }
         if (p.slowPct > 0) tracked.applySlow(p.slowPct, p.slowDuration);
         if (p.burnDps > 0) tracked.applyBurn(p.burnDps, p.burnDuration);
-        if (!tracked.isAlive && p.sourceUnitId) {
-          this.findUnitById(p.sourceUnitId)?.onKill();
+        if (!tracked.isAlive && srcUnit) {
+          srcUnit.onKill();
         }
+        this.announceVeteranIfPromoted(srcUnit);
       } else if (p.targetCityId) {
         const city = this.getCity(p.targetCityId);
         if (city && city.isOperational) {

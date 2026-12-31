@@ -22,12 +22,22 @@ export interface SquadMedallionVisual {
   owner: Owner;
   visualFaction: VisualFaction;
   cls: UnitClass;
+  unitName: string;
   worldX: number;
   worldY: number;
   sx: number;
   sy: number;
   unitIds: number[];
   hpRatio: number;
+  totalHp: number;
+  totalMaxHp: number;
+  unitMaxHp: number;
+  atkMin: number;
+  atkMax: number;
+  armor: number;
+  chargeAtk: number;
+  armoryTier: 1 | 2 | 3;
+  hasVeteranStar: boolean;
   hasArmorBadge: boolean;
   isSelected: boolean;
   isAlly: boolean;
@@ -492,6 +502,7 @@ export class MapRenderer {
 
     const mx = this.mouseWorldX;
     const my = this.mouseWorldY;
+    const mouseScr = camera.worldToScreen(mx, my);
     const W = game.template.worldWidth;
     const H = game.template.worldHeight;
 
@@ -500,20 +511,54 @@ export class MapRenderer {
     let line2 = '';
     let accent = '#d4a017';
 
-    // 1. 跨关官道界碑（优先展示共址彩蛋与驰道补给状态）
-    for (const exit of getBorderExitsForLevel(game.level.id)) {
-      const node = game.getCity(exit.fromNodeId);
-      if (!node) continue;
-      const geom = computeBorderExitGeometry(node.x, node.y, exit.dx, exit.dy, W, H);
-      if (Math.hypot(mx - geom.steleX, my - (geom.steleY - 16)) <= 36) {
-        const conquered = (game.save.stars[exit.targetLevelId] ?? 0) >= 1;
-        title = `${exit.crossCampaign ? '✦ 跨国共址 · ' : '🛣 官道驰道 · '}${exit.roadName}`;
-        line1 = `通往「${exit.targetLevelName}」(${exit.targetRegionName}) ｜ ${exit.sharedStrongholdText}`;
-        line2 = conquered
-          ? '✓ 邻域已收复：本局开局驰道粮饷补给已生效（+25金 +15粮）'
-          : '⚔ 邻域尚未收复：通关该关后将点亮己方驿旗并打通后勤增援';
-        accent = conquered ? '#5ae68d' : '#f0b84a';
+    // 0. 头顶兵团圆章悬停：直接展示原版《城邦争霸》双榜单同款「单体/小队血量 + 伤害区间 + 冲锋爆发 + 军械阶数/老兵★」
+    for (let i = this.squadMedallions.length - 1; i >= 0; i--) {
+      const m = this.squadMedallions[i];
+      if (Math.hypot(mouseScr.sx - m.sx, mouseScr.sy - m.sy) <= 18) {
+        const roman = m.armoryTier === 3 ? 'Ⅲ' : m.armoryTier === 2 ? 'Ⅱ' : 'Ⅰ';
+        const vetTag = m.hasVeteranStar ? ' ★百战精锐' : '';
+        const sideTag =
+          m.owner === 'player'
+            ? '我军'
+            : m.isAlly
+              ? '盟军'
+              : '敌军';
+        title = `${sideTag}·${m.unitName}${m.unitIds.length > 1 ? ` ×${m.unitIds.length}` : ''}${vetTag}${m.cls !== 'hero' ? ` [${roman}阶]` : ''}`;
+        line1 =
+          m.unitIds.length > 1
+            ? `小队血量：${Math.ceil(m.totalHp)} / ${Math.ceil(m.totalMaxHp)}（单体血量 ${m.unitMaxHp} · 护甲 ${m.armor}）`
+            : `单体血量：${Math.ceil(m.totalHp)} / ${Math.ceil(m.totalMaxHp)}（护甲 ${m.armor}）`;
+        const chargePart =
+          m.chargeAtk > 0
+            ? ` ｜ ${m.cls === 'spear' ? '迎锋首刺' : '冲锋攻击'}：${m.chargeAtk}`
+            : '';
+        line2 = `伤害区间：${m.atkMin}–${m.atkMax}（均伤 ${((m.atkMin + m.atkMax) * 0.5).toFixed(1)}）${chargePart}`;
+        accent =
+          m.owner === 'player'
+            ? '#65f0a3'
+            : m.isAlly
+              ? '#6dffcb'
+              : '#ff8566';
         break;
+      }
+    }
+
+    // 1. 跨关官道界碑（优先展示共址彩蛋与驰道补给状态）
+    if (!title) {
+      for (const exit of getBorderExitsForLevel(game.level.id)) {
+        const node = game.getCity(exit.fromNodeId);
+        if (!node) continue;
+        const geom = computeBorderExitGeometry(node.x, node.y, exit.dx, exit.dy, W, H);
+        if (Math.hypot(mx - geom.steleX, my - (geom.steleY - 16)) <= 36) {
+          const conquered = (game.save.stars[exit.targetLevelId] ?? 0) >= 1;
+          title = `${exit.crossCampaign ? '✦ 跨国共址 · ' : '🛣 官道驰道 · '}${exit.roadName}`;
+          line1 = `通往「${exit.targetLevelName}」(${exit.targetRegionName}) ｜ ${exit.sharedStrongholdText}`;
+          line2 = conquered
+            ? '✓ 邻域已收复：本局开局驰道粮饷补给已生效（+25金 +15粮）'
+            : '⚔ 邻域尚未收复：通关该关后将点亮己方驿旗并打通后勤增援';
+          accent = conquered ? '#5ae68d' : '#f0b84a';
+          break;
+        }
       }
     }
 
@@ -743,13 +788,12 @@ export class MapRenderer {
   ): void {
     this.squadMedallions = [];
     const used = new Set<number>();
-    const hasArmorDecree = (game.save.decrees?.mil_drill ?? 0) >= 1;
+    const hasArmorDecree = (game.save.decrees?.mil_armor ?? 0) >= 1;
 
     for (const u of game.units) {
       if (!u.isAlive || u.owner === 'neutral' || u.isSleeping || used.has(u.id)) {
         continue;
       }
-      // 城防固定守军不单独堆叠过多圆章，仅行军部队、玩家待命军团与名将显示清晰兵团圆章
       if (u.isGarrison && (u.owner === 'enemy' || u.owner === 'enemy2') && !u.inCombat) {
         continue;
       }
@@ -783,6 +827,8 @@ export class MapRenderer {
       let anySelected = false;
       let anyCombat = false;
       let anyShield = false;
+      let anyVeteran = false;
+      let maxTier: 1 | 2 | 3 = 1;
       for (const m of group) {
         sumX += m.x;
         sumY += m.y;
@@ -791,7 +837,11 @@ export class MapRenderer {
         sumMaxHp += m.maxHp;
         if (game.selectedUnitIds.has(m.id)) anySelected = true;
         if (m.inCombat) anyCombat = true;
-        if (m.shieldRemaining > 0 || m.armor >= 28) anyShield = true;
+        if (m.shieldRemaining > 0 || m.armor >= 28 || m.armoryTier >= 3) {
+          anyShield = true;
+        }
+        if (m.isVeteran) anyVeteran = true;
+        if (m.armoryTier > maxTier) maxTier = m.armoryTier;
       }
 
       const wx = sumX / group.length;
@@ -804,16 +854,38 @@ export class MapRenderer {
       const isAlly =
         u.owner === 'enemy2' && !game.isHostile('player', 'enemy2');
 
+      const rep = group.find((g) => g.isVeteran) ?? group[0];
+      const hasCharge =
+        !rep.isHero &&
+        !rep.isBoss &&
+        (rep.def.cls === 'cav' ||
+          rep.def.id === 'wei_unique' ||
+          rep.def.cls === 'spear');
+      const chargeMult = hasCharge
+        ? (rep.def.chargeMult ?? 1.65) + rep.chargeBonus
+        : 0;
+      const chargeAtk = hasCharge ? Math.round(rep.atk * chargeMult) : 0;
+
       const med: SquadMedallionVisual = {
         owner: u.owner,
         visualFaction: u.visualFaction,
         cls: u.isHero || u.isBoss ? 'hero' : u.def.cls,
+        unitName: u.def.name,
         worldX: wx,
         worldY: wy,
         sx: msx,
         sy: msy,
         unitIds: group.map((g) => g.id),
         hpRatio: Math.max(0, Math.min(1, sumHp / Math.max(1, sumMaxHp))),
+        totalHp: sumHp,
+        totalMaxHp: sumMaxHp,
+        unitMaxHp: rep.maxHp,
+        atkMin: rep.atkMin,
+        atkMax: rep.atkMax,
+        armor: rep.armor,
+        chargeAtk,
+        armoryTier: maxTier,
+        hasVeteranStar: anyVeteran,
         hasArmorBadge: anyShield || (u.owner === 'player' && hasArmorDecree),
         isSelected: anySelected,
         isAlly,
@@ -822,22 +894,24 @@ export class MapRenderer {
       this.squadMedallions.push(med);
     }
 
-    // 轻微水平排斥防重叠
-    for (let i = 0; i < this.squadMedallions.length; i++) {
-      for (let j = i + 1; j < this.squadMedallions.length; j++) {
-        const a = this.squadMedallions[i];
-        const b = this.squadMedallions[j];
-        const dx = b.sx - a.sx;
-        const dy = b.sy - a.sy;
-        const d = Math.hypot(dx, dy);
-        if (d < 26 && d > 0.01) {
-          const push = (26 - d) * 0.5;
-          const nx = dx / d;
-          const ny = dy / d;
-          a.sx -= nx * push;
-          a.sy -= ny * push;
-          b.sx += nx * push;
-          b.sy += ny * push;
+    // 双轮柔和排斥防重叠（保证主城同时驻扎 3–4 队不同兵种时各圆章角标清晰分明）
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < this.squadMedallions.length; i++) {
+        for (let j = i + 1; j < this.squadMedallions.length; j++) {
+          const a = this.squadMedallions[i];
+          const b = this.squadMedallions[j];
+          const dx = b.sx - a.sx;
+          const dy = b.sy - a.sy;
+          const d = Math.hypot(dx, dy);
+          if (d < 30 && d > 0.01) {
+            const push = (30 - d) * 0.5;
+            const nx = dx / d;
+            const ny = dy / d;
+            a.sx -= nx * push;
+            a.sy -= ny * push;
+            b.sx += nx * push;
+            b.sy += ny * push;
+          }
         }
       }
     }
@@ -876,13 +950,18 @@ export class MapRenderer {
         ctx.setLineDash([]);
       }
 
-      // 圆章白边底盘 + 势力内芯（100% 还原原版城邦争霸白边圆章质感！）
+      // 圆章白边/金边底盘 + 势力内芯（升阶或晋升老兵★后升级为原版鎏金边框！）
       ctx.fillStyle = '#1f150d';
       ctx.beginPath();
       ctx.arc(0, 1.5, r + 2.2, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#fff9ec';
+      ctx.fillStyle =
+        m.hasVeteranStar || m.armoryTier >= 3
+          ? '#ffd85e'
+          : m.armoryTier === 2
+            ? '#e8eef7'
+            : '#fff9ec';
       ctx.beginPath();
       ctx.arc(0, 0, r + 1.6, 0, Math.PI * 2);
       ctx.fill();
@@ -911,10 +990,10 @@ export class MapRenderer {
       // 圆形内部清晰手绘兵器图标
       this.drawSquadClassGlyph(ctx, m.cls);
 
-      // 左上角原版护甲小蓝盾角标
+      // 左下角原版护甲小蓝盾角标（对齐双视频蓝盾位置！）
       if (m.hasArmorBadge) {
         ctx.save();
-        ctx.translate(-r + 1, -r + 2);
+        ctx.translate(-r + 1, r - 2);
         ctx.fillStyle = '#3da5ff';
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 1.1;
@@ -928,6 +1007,54 @@ export class MapRenderer {
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
+        ctx.restore();
+      }
+
+      // 左上角军械锻造阶数微章（Ⅱ / Ⅲ）
+      if (m.armoryTier >= 2 && m.cls !== 'hero') {
+        ctx.save();
+        ctx.translate(-r + 1, -r + 2);
+        ctx.fillStyle = m.armoryTier === 3 ? '#b87414' : '#255e9c';
+        ctx.strokeStyle = '#fff5d1';
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 7.5px "Microsoft YaHei", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(m.armoryTier === 3 ? 'Ⅲ' : 'Ⅱ', 0, 0.3);
+        ctx.restore();
+      }
+
+      // 右上角原版《城邦争霸》巅峰伤害视频同款：璀璨六芒老兵大金星 ★！
+      if (m.hasVeteranStar) {
+        ctx.save();
+        ctx.translate(r - 0.5, -r + 1);
+        ctx.fillStyle = '#ffe44d';
+        ctx.strokeStyle = '#4a2605';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        const spikes = 6;
+        const outerR = 6.8;
+        const innerR = 3.0;
+        for (let s = 0; s < spikes * 2; s++) {
+          const rad = s % 2 === 0 ? outerR : innerR;
+          const ang = (s * Math.PI) / spikes - Math.PI / 2;
+          const px = Math.cos(ang) * rad;
+          const py = Math.sin(ang) * rad;
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fffde6';
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       }
 

@@ -1,6 +1,11 @@
 import { getVisualFactionColor } from '../data/factions';
-import { assets, type RigKind, type SpriteRig } from './AssetManager';
+import type { RigKind } from './AssetManager';
 import { Camera, HUD_TOP, STAGE_WIDTH, VIEW_HEIGHT } from './Camera';
+import {
+  characterRigPainter,
+  computeMultiJointPose,
+  type MultiJointPose,
+} from './CharacterRigPainter';
 import type { UnitEntity } from './Unit';
 
 export type AttackMotionStyle = 'slash' | 'thrust' | 'bow' | 'cast' | 'siege';
@@ -47,7 +52,7 @@ interface LimbPose {
   rot: number;
 }
 
-interface RigPose {
+export interface RigPose {
   leftLimb: LimbPose;
   rightLimb: LimbPose;
   upperDx: number;
@@ -60,6 +65,8 @@ interface RigPose {
   attackProgress: number;
   /** 是否左脚在前渲染 */
   leftInFront: boolean;
+  /** 完整多关节解剖与机械骨骼姿态（头颈/盔缨长髯/胸腰/髋膝双节腿/肩肘腕三节臂/战马四肢双节/投石车轮轴） */
+  joints: MultiJointPose;
 }
 
 export function computeRigPose(u: UnitEntity, isMoving: boolean): RigPose {
@@ -70,6 +77,7 @@ export function computeRigPose(u: UnitEntity, isMoving: boolean): RigPose {
   // 按单位 ID 错开起步相位，军阵行军自然灵动不机械整齐
   const phase = u.animTime * gaitFreq + u.id * 1.37;
   const idleWave = Math.sin(u.animTime * 3.8 + u.id * 0.9);
+  const joints = computeMultiJointPose(u, isMoving, style);
 
   const pose: RigPose = {
     leftLimb: { dx: 0, dy: 0, rot: 0 },
@@ -81,7 +89,8 @@ export function computeRigPose(u: UnitEntity, isMoving: boolean): RigPose {
     upperScaleY: 1,
     lungeWorldX: 0,
     attackProgress: -1,
-    leftInFront: true,
+    leftInFront: joints.leftInFront,
+    joints,
   };
 
   // 1. 行军：真实左右脚交替迈步 / 战马四拍奔腾 / 攻城车轮颠簸
@@ -149,8 +158,8 @@ export function computeRigPose(u: UnitEntity, isMoving: boolean): RigPose {
     const p = 1 - Math.min(1, u.attackAnimTimer / dur); // 0 -> 1
     pose.attackProgress = p;
 
-    // 精灵局部坐标系下，默认面向方向：兵种朝左(-X)，武将朝右(+X)
-    const localFwd = u.isHero ? 1 : -1;
+    // 所有多关节骨骼模型在局部规范坐标系中统一面朝 +X 右前方（彻底消除武将/小兵朝向反转问题！）
+    const localFwd = 1;
 
     if (style === 'slash') {
       // 挥刀劈砍：双脚扎稳弓步，上身大幅后仰举刀 -> 闪电前倾劈斩 -> 惯性压刀回位
@@ -309,11 +318,6 @@ export class UnitPainter {
     // 严格依据本帧真实位移驱动迈步动画：无论敌我，静止/占城/待命时绝不原地踏步！
     const isMoving = u.isMovingNow && !u.inCombat && !isStunned;
 
-    const spriteCat = isHero ? 'heroes' : 'units';
-    const spriteKey = isHero ? (u.heroId ?? 'guan_yu') : u.def.id;
-    const sprite = assets.get(spriteCat, spriteKey);
-    const rig = assets.getRig(spriteCat, spriteKey, kind);
-
     // 全角色精致缩模（武将 54px、小兵 38px、民兵 34px、骑兵/器械 46px、BOSS 66px），与大地图道路和城邦比例协调！
     const baseDrawH = isBoss
       ? 66
@@ -420,31 +424,23 @@ export class UnitPainter {
       ctx.restore();
     }
 
-    // 3. 分段骨骼渲染（先画后摆腿 -> 前迈腿 -> 胯关节驱动的上半身，零僵硬平移！）
-    const flipX = isHero
-      ? u.facing < 0
-        ? -1
-        : 1
-      : u.facing > 0
-        ? -1
-        : 1;
+    // 3. 草图参考多关节手绘骨骼渲染：局部坐标系恒朝 +X 前方，由 u.facing 唯一控制镜像，所有武将与士兵永不倒着走路！
+    const facingScaleX = u.facing >= 0 ? 1 : -1;
     const flashAlpha =
       u.hitFlashTimer > 0 ? Math.min(0.78, (u.hitFlashTimer / 0.16) * 0.78) : 0;
 
     ctx.save();
     ctx.translate(0, 4);
-    ctx.scale(flipX, 1);
+    ctx.scale(facingScaleX, 1);
 
-    if (rig) {
-      this.drawArticulatedRig(ctx, rig, baseDrawH, pose, flashAlpha);
-    } else if (sprite) {
-      const aspect = sprite.naturalWidth / Math.max(1, sprite.naturalHeight);
-      const drawW = baseDrawH * aspect;
-      ctx.translate(pose.upperDx, pose.upperDy);
-      ctx.rotate(pose.upperRot);
-      ctx.scale(pose.upperScaleX, pose.upperScaleY);
-      ctx.drawImage(sprite, -drawW / 2, -baseDrawH, drawW, baseDrawH);
-    } else {
+    const rendered = characterRigPainter.drawCharacter(
+      ctx,
+      u,
+      baseDrawH,
+      pose.joints,
+      flashAlpha,
+    );
+    if (!rendered) {
       ctx.fillStyle = getVisualFactionColor(u.visualFaction);
       ctx.strokeStyle = '#2b1e18';
       ctx.lineWidth = 2;
@@ -470,105 +466,6 @@ export class UnitPainter {
     this.drawStatusAndBars(ctx, u, baseDrawH);
 
     ctx.restore();
-  }
-
-  private drawArticulatedRig(
-    ctx: CanvasRenderingContext2D,
-    rig: SpriteRig,
-    drawH: number,
-    pose: RigPose,
-    flashAlpha: number,
-  ): void {
-    const aspect = rig.width / Math.max(1, rig.height);
-    const drawW = drawH * aspect;
-    const hipY = -drawH * (1 - rig.legSplitRatio);
-    const midX = (rig.footMidRatio - 0.5) * drawW;
-
-    const drawPart = (
-      img: HTMLCanvasElement,
-      flashImg: HTMLCanvasElement,
-      pivotX: number,
-      pivotY: number,
-      dx: number,
-      dy: number,
-      rot: number,
-      sx = 1,
-      sy = 1,
-    ) => {
-      ctx.save();
-      ctx.translate(pivotX + dx, pivotY + dy);
-      ctx.rotate(rot);
-      ctx.scale(sx, sy);
-      ctx.drawImage(img, -drawW / 2 - pivotX, -drawH - pivotY, drawW, drawH);
-      if (flashAlpha > 0) {
-        ctx.globalAlpha = flashAlpha;
-        ctx.drawImage(
-          flashImg,
-          -drawW / 2 - pivotX,
-          -drawH - pivotY,
-          drawW,
-          drawH,
-        );
-      }
-      ctx.restore();
-    };
-
-    const leftPivotX = midX - drawW * 0.09;
-    const rightPivotX = midX + drawW * 0.09;
-
-    // 先画靠后一侧的脚/马腿，再画迈向前方的脚/马腿
-    if (pose.leftInFront) {
-      drawPart(
-        rig.rightLimb,
-        rig.rightLimbFlash,
-        rightPivotX,
-        hipY,
-        pose.rightLimb.dx,
-        pose.rightLimb.dy,
-        pose.rightLimb.rot,
-      );
-      drawPart(
-        rig.leftLimb,
-        rig.leftLimbFlash,
-        leftPivotX,
-        hipY,
-        pose.leftLimb.dx,
-        pose.leftLimb.dy,
-        pose.leftLimb.rot,
-      );
-    } else {
-      drawPart(
-        rig.leftLimb,
-        rig.leftLimbFlash,
-        leftPivotX,
-        hipY,
-        pose.leftLimb.dx,
-        pose.leftLimb.dy,
-        pose.leftLimb.rot,
-      );
-      drawPart(
-        rig.rightLimb,
-        rig.rightLimbFlash,
-        rightPivotX,
-        hipY,
-        pose.rightLimb.dx,
-        pose.rightLimb.dy,
-        pose.rightLimb.rot,
-      );
-    }
-
-    // 再画以腰胯为枢轴摆动的上半身（头+躯干+兵器）
-    drawPart(
-      rig.upper,
-      rig.upperFlash,
-      midX,
-      hipY,
-      pose.upperDx,
-      pose.upperDy,
-      pose.upperRot,
-      pose.upperScaleX,
-      pose.upperScaleY,
-    );
   }
 
   private drawWeaponActionEffect(

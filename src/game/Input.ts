@@ -733,6 +733,18 @@ export class InputController {
         if (unitDef) {
           this.game.enqueuePlayerUnit(this.game.selectedCityId, unitDef.id);
         }
+        return;
+      }
+      // 8 / 9 / 0 快捷锻造三系兵种军械升阶：8 步兵甲刃 / 9 弓谋奇械 / 0 铁骑鞍铠
+      if (num === 8 || num === 9 || num === 0) {
+        const track =
+          num === 8 ? 'infantry' : num === 9 ? 'ranged' : 'cavalry';
+        const check = this.game.canUpgradeArmory(track, 'player');
+        if (check.ok) {
+          this.game.upgradeArmory(track, 'player');
+        } else if (check.reason) {
+          this.game.pushToast('军械锻造受限', check.reason, '提示');
+        }
       }
       return;
     }

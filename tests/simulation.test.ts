@@ -151,14 +151,14 @@ describe('Task 3 核心模拟：寻路、克制、经济、城池与兵种词条
     expect(town.hp).toBe(400);
   });
 
-  it('兵种特殊词条（藤甲回血、白毦第5击AOE、魏术士减速、虎豹骑首击+50%、火术士灼烧、解烦卫击杀加速）生效', () => {
+  it('兵种特殊词条（藤甲回血、白毦第5击AOE、魏术士减速、虎豹骑冲锋×2.25、火术士灼烧、解烦卫击杀加速）生效', () => {
     const shield = new UnitEntity(1, UNIT_MAP.shu_shield, 'player', 'shu', 100, 300, ['cap_a', 't1']);
     shield.hp = 100;
-    shield.tickStatus(1.0, true); // shu_shield 1% + shu passive 0.5% = 1.5% of 275 = 4.125
-    expect(shield.hp).toBeCloseTo(104.125, 2);
+    shield.tickStatus(1.0, true); // shu_shield 1% + shu passive 0.5% = 1.5% of 410 = 6.15
+    expect(shield.hp).toBeCloseTo(106.15, 2);
 
     const tiger = new UnitEntity(2, UNIT_MAP.wei_unique, 'player', 'wei', 100, 300, ['cap_a', 't1']);
-    expect(tiger.consumeAttackMultiplier()).toBe(1.5);
+    expect(tiger.consumeAttackMultiplier()).toBe(2.25);
     expect(tiger.consumeAttackMultiplier()).toBe(1.0);
 
     const guard = new UnitEntity(3, UNIT_MAP.wu_unique, 'player', 'wu', 100, 300, ['cap_a', 't1']);

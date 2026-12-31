@@ -80,12 +80,12 @@ export const MAP_TEMPLATES: MapTemplateDef[] = [
     ],
     clearings: [
       { x: 425, y: 555, rx: 95, ry: 60, rotation: 0.05, label: '桃源演武坪', kind: 'plaza' },
-      { x: 925, y: 445, rx: 110, ry: 70, rotation: -0.14, label: '桃溪宽坪', kind: 'field' },
+      { x: 768, y: 448, rx: 96, ry: 66, rotation: -0.12, label: '桃溪宽坪', kind: 'field' },
       { x: 1465, y: 275, rx: 105, ry: 66, rotation: 0.12, label: '北岭校场', kind: 'camp' },
     ],
     treasures: [
       { id: 'tr_a1', x: 478, y: 568, rewardType: 'gold', amount: 90, guards: 1, label: '桃源遗饷' },
-      { id: 'tr_a2', x: 935, y: 445, rewardType: 'food', amount: 80, guards: 2, label: '溪畔粮车' },
+      { id: 'tr_a2', x: 774, y: 450, rewardType: 'food', amount: 80, guards: 2, label: '溪畔粮车' },
       { id: 'tr_a3', x: 1465, y: 275, rewardType: 'strategy', amount: 35, guards: 2, label: '北岭兵书匣' },
     ],
     nodes: [

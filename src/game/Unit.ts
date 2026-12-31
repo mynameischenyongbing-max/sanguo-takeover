@@ -1,4 +1,8 @@
 import type { Owner, UnitDef, VisualFaction } from '../types';
+import { ARMORY_TRACKS, getArmoryTrackForUnit } from '../data/units';
+import { rollAttackDamage } from './Combat';
+
+export type StrikeKind = 'normal' | 'charge' | 'brace';
 
 export class UnitEntity {
   public readonly id: number;
@@ -11,11 +15,30 @@ export class UnitEntity {
   public hp: number;
   public maxHp: number;
   public atk: number;
+  public atkMin: number;
+  public atkMax: number;
   public attackSpeed: number;
   public range: number;
   public speed: number;
   public armor: number;
   public buildingMult: number;
+
+  private readonly baseScaledHp: number;
+  private readonly baseScaledAtkMin: number;
+  private readonly baseScaledAtkMax: number;
+  private readonly baseRange: number;
+  private readonly baseArmor: number;
+  public externalHpMult = 1.0;
+
+  /** 局内三系军械锻造阶数（1 / 2 / 3） */
+  public armoryTier: 1 | 2 | 3 = 1;
+  public chargeBonus = 0;
+
+  /** 百战老兵晋升（杀敌 >= 2 或累计对敌伤害 >= 240 自动点亮头顶圆章右上角大金星 ★） */
+  public isVeteran = false;
+  public veteranJustPromoted = false;
+  public kills = 0;
+  public combatDamageDealt = 0;
 
   public path: string[];
   public pathIndex = 0;
@@ -28,6 +51,7 @@ export class UnitEntity {
   public retargetTimer = 0;
   public attackCount = 0;
   public firstHitUsed = false;
+  public outOfCombatTime = 3.0;
   public inCombat = false;
 
   public shieldHp = 0;
@@ -68,6 +92,7 @@ export class UnitEntity {
 
   public facing: 1 | -1;
   public animTime = 0;
+  public travelDist = 0;
   public attackAnimTimer = 0;
   public attackAnimDuration = 0.36;
   public hitFlashTimer = 0;
@@ -94,9 +119,20 @@ export class UnitEntity {
     this.x = x;
     this.y = y;
 
-    this.maxHp = Math.max(1, Math.round(def.hp * statScale));
+    this.baseScaledHp = Math.max(1, def.hp * statScale);
+    this.baseScaledAtkMin = Math.max(1, (def.atkMin ?? def.atk) * statScale);
+    this.baseScaledAtkMax = Math.max(
+      this.baseScaledAtkMin,
+      (def.atkMax ?? def.atk) * statScale,
+    );
+    this.baseRange = def.range;
+    this.baseArmor = def.armor;
+
+    this.maxHp = Math.max(1, Math.round(this.baseScaledHp));
     this.hp = this.maxHp;
-    this.atk = Math.max(1, Math.round(def.atk * statScale));
+    this.atkMin = Math.max(1, Math.round(this.baseScaledAtkMin));
+    this.atkMax = Math.max(this.atkMin, Math.round(this.baseScaledAtkMax));
+    this.atk = Math.max(1, Math.round((this.atkMin + this.atkMax) * 0.5));
     this.attackSpeed = def.attackSpeed;
     this.range = def.range;
     this.speed = def.speed;
@@ -111,6 +147,58 @@ export class UnitEntity {
     // 适配非等宽道路的车道微偏移（±7px）
     this.laneOffsetY = ((id * 11) % 15) - 7;
     this.facing = owner === 'enemy' || owner === 'enemy2' ? -1 : 1;
+  }
+
+  /**
+   * 同步局内三系军械阶数（Ⅰ/Ⅱ/Ⅲ）与老兵金星（★）成长属性，保持当前血量并即时补偿新增上限
+   */
+  public syncUpgrades(tier: 1 | 2 | 3): void {
+    this.armoryTier = tier;
+    if (this.isHero || this.isBoss || this.isTreasureGuard) return;
+
+    const track = getArmoryTrackForUnit(this.def);
+    let hpMult = this.externalHpMult;
+    let atkMult = 1.0;
+    let armorAdd = 0;
+    let rangeAdd = 0;
+    let chargeAdd = 0;
+
+    if (track && (tier === 2 || tier === 3)) {
+      const spec = ARMORY_TRACKS[track].tiers[tier];
+      hpMult *= spec.hpMult;
+      atkMult *= spec.atkMult;
+      armorAdd += spec.armorBonus;
+      rangeAdd += spec.rangeBonus;
+      chargeAdd += spec.chargeBonus;
+    }
+
+    if (this.isVeteran) {
+      hpMult *= 1.2;
+      atkMult *= 1.25;
+      armorAdd += 6;
+    }
+
+    const prevMaxHp = this.maxHp;
+    const nextMaxHp = Math.max(1, Math.round(this.baseScaledHp * hpMult));
+    this.maxHp = nextMaxHp;
+    if (this.hp > 0) {
+      const delta = Math.max(0, nextMaxHp - prevMaxHp);
+      this.hp = Math.min(nextMaxHp, this.hp + delta);
+    }
+
+    this.atkMin = Math.max(1, Math.round(this.baseScaledAtkMin * atkMult));
+    this.atkMax = Math.max(
+      this.atkMin,
+      Math.round(this.baseScaledAtkMax * atkMult),
+    );
+    this.atk = Math.max(1, Math.round((this.atkMin + this.atkMax) * 0.5));
+    this.armor = this.baseArmor + armorAdd;
+    this.range = this.baseRange + rangeAdd;
+    this.chargeBonus = chargeAdd;
+  }
+
+  public rollDamage(rng: () => number = Math.random): number {
+    return rollAttackDamage(this.atkMin, this.atkMax, rng);
   }
 
   public setStandbyAt(x: number, y: number): void {
@@ -175,17 +263,39 @@ export class UnitEntity {
     return total;
   }
 
-  public consumeAttackMultiplier(): number {
-    if (this.def.special === 'first_hit_plus_50pct' && !this.firstHitUsed) {
-      this.firstHitUsed = true;
-      return 1.5;
+  /**
+   * 结算原版《城邦争霸》骑兵「奔袭冲锋攻击（2.1×~2.75×）」与长枪兵「迎锋首刺（1.65×~1.95×）」
+   */
+  public consumeStrikeInfo(): { mult: number; kind: StrikeKind } {
+    if (!this.firstHitUsed) {
+      if (
+        this.def.cls === 'cav' ||
+        this.def.id === 'wei_unique' ||
+        this.def.special === 'first_hit_plus_50pct'
+      ) {
+        this.firstHitUsed = true;
+        const base = this.def.chargeMult ?? 1.5;
+        return { mult: base + this.chargeBonus, kind: 'charge' };
+      }
+      if (this.def.cls === 'spear' && (this.def.chargeMult ?? 0) > 1) {
+        this.firstHitUsed = true;
+        return {
+          mult: (this.def.chargeMult ?? 1.65) + this.chargeBonus,
+          kind: 'brace',
+        };
+      }
     }
-    return 1.0;
+    return { mult: 1.0, kind: 'normal' };
+  }
+
+  public consumeAttackMultiplier(): number {
+    return this.consumeStrikeInfo().mult;
   }
 
   public onAttackPerformed(): boolean {
     this.attackCount++;
-    this.attackAnimDuration = this.def.cls === 'siege' ? 0.44 : 0.36;
+    this.outOfCombatTime = 0;
+    this.attackAnimDuration = this.def.cls === 'siege' ? 0.46 : 0.36;
     this.attackAnimTimer = this.attackAnimDuration;
     return (
       this.def.special === 'every_5th_hit_aoe_60_25' &&
@@ -193,7 +303,33 @@ export class UnitEntity {
     );
   }
 
+  private tryPromoteVeteran(): void {
+    if (
+      this.isVeteran ||
+      this.isHero ||
+      this.isBoss ||
+      this.isTreasureGuard ||
+      this.lifetime !== null ||
+      this.owner === 'neutral'
+    ) {
+      return;
+    }
+    if (this.kills >= 2 || this.combatDamageDealt >= 240) {
+      this.isVeteran = true;
+      this.veteranJustPromoted = true;
+      this.syncUpgrades(this.armoryTier);
+      this.heal(this.maxHp * 0.22);
+    }
+  }
+
+  public recordCombatDamage(dmg: number): void {
+    if (dmg <= 0) return;
+    this.combatDamageDealt += dmg;
+    this.tryPromoteVeteran();
+  }
+
   public onKill(): void {
+    this.kills++;
     if (this.def.special === 'kill_haste_30pct_3s') {
       this.hastePct = Math.max(this.hastePct, 0.3);
       this.hasteRemaining = Math.max(this.hasteRemaining, 3.0);
@@ -202,6 +338,7 @@ export class UnitEntity {
       this.atkSpeedBuffPct = Math.max(this.atkSpeedBuffPct, 0.3);
       this.atkSpeedBuffRemaining = Math.max(this.atkSpeedBuffRemaining, 5.0);
     }
+    this.tryPromoteVeteran();
   }
 
   public applyDamage(amount: number, knockDirX = 0, knockDirY = 0): number {
@@ -219,7 +356,6 @@ export class UnitEntity {
     if (remaining > 0) {
       this.hp = Math.max(0, this.hp - remaining);
       this.hitFlashTimer = 0.16;
-      // 弹性受击顿挫击退偏移（纯视觉位移，不破坏逻辑坐标）
       const amp = Math.min(9, 3.2 + remaining * 0.08);
       if (knockDirX !== 0 || knockDirY !== 0) {
         this.recoilX = knockDirX * amp;
@@ -273,6 +409,16 @@ export class UnitEntity {
     plagueActive = false,
   ): void {
     this.animTime += dt;
+    if (!this.inCombat) {
+      this.outOfCombatTime += dt;
+      // 脱离接战满 2.2s 后重新蓄势：骑兵恢复奔袭冲锋，长枪恢复迎锋首刺
+      if (this.outOfCombatTime >= 2.2) {
+        this.firstHitUsed = false;
+      }
+    } else {
+      this.outOfCombatTime = 0;
+    }
+
     if (this.attackCooldown > 0) {
       this.attackCooldown = Math.max(0, this.attackCooldown - dt);
     }
@@ -329,7 +475,7 @@ export class UnitEntity {
       this.heal(this.maxHp * regenRate * dt);
     }
 
-    // 灼烧固定持续伤害（无视护甲）
+    // 灼烧/淬毒固定持续伤害（无视护甲）
     if (this.burnRemaining > 0) {
       const tickTime = Math.min(dt, this.burnRemaining);
       this.burnRemaining = Math.max(0, this.burnRemaining - dt);

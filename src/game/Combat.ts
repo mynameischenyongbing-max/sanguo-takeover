@@ -41,3 +41,13 @@ export function calculateDamage(
     atk * counterMult * buildingMult * damageMult * (50 / (50 + effectiveArmor));
   return Math.max(1, Math.floor(raw));
 }
+
+/** 在兵种 `[minAtk, maxAtk]` 伤害区间内采样单次攻击基础伤害 */
+export function rollAttackDamage(
+  minAtk: number,
+  maxAtk: number,
+  rng: () => number = Math.random,
+): number {
+  if (maxAtk <= minAtk) return minAtk;
+  return minAtk + rng() * (maxAtk - minAtk);
+}

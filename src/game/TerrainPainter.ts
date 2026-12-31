@@ -20,6 +20,7 @@ import {
   sampleEdgeCurveWithWidths,
   sampleRiverPolyline,
   type Point2D,
+  type RiverBridgeSpot,
   type RoadSamplePoint,
 } from './RoadGeometry';
 import { Camera, HUD_TOP, STAGE_WIDTH, VIEW_HEIGHT } from './Camera';
@@ -64,7 +65,7 @@ interface SceneryItem {
 export class TerrainPainter {
   private cacheKey = '';
   private staticCanvas: HTMLCanvasElement | null = null;
-  private cachedBridges: Array<{ x: number; y: number; angle: number }> = [];
+  private cachedBridges: RiverBridgeSpot[] = [];
 
   public drawBackground(
     ctx: CanvasRenderingContext2D,
@@ -74,7 +75,7 @@ export class TerrainPainter {
     elapsed: number,
     levelId = '',
   ): void {
-    const key = `${levelId}:${template.id}:${theme}:${template.worldWidth}x${template.worldHeight}:v4`;
+    const key = `${levelId}:${template.id}:${theme}:${template.worldWidth}x${template.worldHeight}:v5`;
     if (this.cacheKey !== key || !this.staticCanvas) {
       this.bakeStaticTerrain(template, theme, levelId);
       this.cacheKey = key;
@@ -208,9 +209,9 @@ export class TerrainPainter {
     // 9. 非等宽有机厚涂古道（宽处可列阵会战、窄处成山隘咽喉，与空旷战区浑然一体）
     this.paintWindingRoads(c, allCurves, theme, rand);
 
-    // 10. 跨水朱红拱桥
+    // 10. 跨水 2.5D 汉风青石拱券朱栏虹桥（自动适配河面交角跨度与路宽）
     for (const br of this.cachedBridges) {
-      this.paintChineseBridge(c, br.x, br.y, br.angle, isRuinsMap);
+      this.paintChineseBridge(c, br, isRuinsMap);
     }
 
     // 11. 高密度 Y 深度排序立体树林集群、层叠峰岩、灌木花丛与三国战场小品（自动避让跨关界碑底座）
@@ -458,24 +459,82 @@ export class TerrainPainter {
     isCapital: boolean,
     isRuins: boolean,
   ): void {
-    const rx = isCapital ? 78 : 56;
-    const ry = isCapital ? 44 : 32;
+    const rx = isCapital ? 84 : 60;
+    const ry = isCapital ? 48 : 35;
     c.save();
     c.translate(x, y + 6);
-    c.fillStyle = isRuins ? 'rgba(54, 42, 66, 0.72)' : 'rgba(196, 174, 132, 0.65)';
-    c.strokeStyle = isRuins ? 'rgba(30, 20, 38, 0.5)' : 'rgba(116, 94, 62, 0.45)';
-    c.lineWidth = 2.2;
+
+    // 1. 外圈夯土草地自然羽化过渡裙边
+    const apron = c.createRadialGradient(0, 0, rx * 0.55, 0, 0, rx * 1.18);
+    if (isRuins) {
+      apron.addColorStop(0, 'rgba(72, 56, 86, 0.85)');
+      apron.addColorStop(0.72, 'rgba(52, 38, 64, 0.52)');
+      apron.addColorStop(1, 'rgba(38, 26, 48, 0)');
+    } else {
+      apron.addColorStop(0, 'rgba(218, 194, 146, 0.88)');
+      apron.addColorStop(0.74, 'rgba(182, 154, 106, 0.52)');
+      apron.addColorStop(1, 'rgba(148, 124, 82, 0)');
+    }
+    c.fillStyle = apron;
     c.beginPath();
-    c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    c.ellipse(0, 0, rx * 1.18, ry * 1.18, 0, 0, Math.PI * 2);
+    c.fill();
+
+    // 2. 2.5D 下缘青石台阶厚度暗边
+    c.fillStyle = isRuins ? 'rgba(26, 16, 34, 0.55)' : 'rgba(66, 46, 28, 0.36)';
+    c.beginPath();
+    c.ellipse(1.5, 3, rx * 0.96, ry * 0.96, 0, 0, Math.PI * 2);
+    c.fill();
+
+    // 3. 青石瓮城广场主体石台（左上暖光渐变）
+    const deckGrad = c.createLinearGradient(-rx, -ry, rx, ry);
+    if (isRuins) {
+      deckGrad.addColorStop(0, '#786685');
+      deckGrad.addColorStop(0.55, '#5d4d68');
+      deckGrad.addColorStop(1, '#473952');
+    } else {
+      deckGrad.addColorStop(0, '#e9d8b4');
+      deckGrad.addColorStop(0.55, '#d5be92');
+      deckGrad.addColorStop(1, '#b89e72');
+    }
+    c.fillStyle = deckGrad;
+    c.strokeStyle = isRuins ? 'rgba(32, 20, 42, 0.72)' : 'rgba(58, 40, 26, 0.62)';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.ellipse(0, 0, rx * 0.95, ry * 0.95, 0, 0, Math.PI * 2);
     c.fill();
     c.stroke();
 
-    // 青石板内圈纹理
-    c.strokeStyle = isRuins ? 'rgba(148, 92, 204, 0.26)' : 'rgba(246, 232, 198, 0.42)';
-    c.lineWidth = 1.4;
+    // 4. 放射状错缝青石扇形砖缝 + 顶部暖白倒角高光
+    const ringOuterX = rx * 0.91;
+    const ringOuterY = ry * 0.91;
+    const ringMidX = rx * 0.68;
+    const ringMidY = ry * 0.68;
+    c.strokeStyle = isRuins ? 'rgba(30, 18, 40, 0.45)' : 'rgba(84, 62, 38, 0.34)';
+    c.lineWidth = 1.2;
     c.beginPath();
-    c.ellipse(0, 0, rx * 0.78, ry * 0.76, 0, 0, Math.PI * 2);
+    c.ellipse(0, 0, ringMidX, ringMidY, 0, 0, Math.PI * 2);
     c.stroke();
+
+    const sectors = isCapital ? 16 : 12;
+    for (let i = 0; i < sectors; i++) {
+      const a0 = (i / sectors) * Math.PI * 2;
+      const a1 = ((i + 0.5) / sectors) * Math.PI * 2;
+      c.beginPath();
+      c.moveTo(Math.cos(a0) * ringMidX, Math.sin(a0) * ringMidY);
+      c.lineTo(Math.cos(a0) * ringOuterX, Math.sin(a0) * ringOuterY);
+      c.moveTo(Math.cos(a1) * (ringMidX * 0.42), Math.sin(a1) * (ringMidY * 0.42));
+      c.lineTo(Math.cos(a1) * ringMidX, Math.sin(a1) * ringMidY);
+      c.stroke();
+    }
+
+    // 左上弧顶石阶高光边
+    c.strokeStyle = isRuins ? 'rgba(208, 174, 242, 0.32)' : 'rgba(255, 249, 232, 0.62)';
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.ellipse(0, 0, rx * 0.92, ry * 0.92, 0, Math.PI * 0.92, Math.PI * 1.78);
+    c.stroke();
+
     c.restore();
   }
 
@@ -1059,86 +1118,199 @@ export class TerrainPainter {
       c.translate(cl.x, cl.y);
       c.rotate(cl.rotation ?? 0);
 
-      // 1. 柔和草地到夯土的外围过渡羽化带
+      // 生成 20 顶点自然起伏有机坪地轮廓（彻底告别生硬几何虚线椭圆）
+      const lobes = 20;
+      const seedPhase = rand() * Math.PI * 2;
+      const buildOrganicContour = (scale: number, ox = 0, oy = 0) => {
+        const pts: Array<{ x: number; y: number }> = [];
+        for (let i = 0; i < lobes; i++) {
+          const ang = (i / lobes) * Math.PI * 2;
+          const wave =
+            1 +
+            0.045 * Math.sin(ang * 3 + seedPhase) +
+            0.032 * Math.cos(ang * 5 - seedPhase * 0.7);
+          pts.push({
+            x: ox + Math.cos(ang) * cl.rx * scale * wave,
+            y: oy + Math.sin(ang) * cl.ry * scale * wave,
+          });
+        }
+        c.beginPath();
+        const last = pts[pts.length - 1];
+        c.moveTo((last.x + pts[0].x) * 0.5, (last.y + pts[0].y) * 0.5);
+        for (let i = 0; i < pts.length; i++) {
+          const cur = pts[i];
+          const nxt = pts[(i + 1) % pts.length];
+          c.quadraticCurveTo(cur.x, cur.y, (cur.x + nxt.x) * 0.5, (cur.y + nxt.y) * 0.5);
+        }
+        c.closePath();
+      };
+
+      // 1. 外围草土柔和晕染过渡裙边
       const outer = c.createRadialGradient(
         0,
         0,
-        Math.min(cl.rx, cl.ry) * 0.45,
+        Math.min(cl.rx, cl.ry) * 0.42,
         0,
         0,
-        Math.max(cl.rx, cl.ry) * 1.12,
+        Math.max(cl.rx, cl.ry) * 1.15,
       );
       if (isRuins) {
-        outer.addColorStop(0, 'rgba(98, 82, 108, 0.92)');
-        outer.addColorStop(0.72, 'rgba(72, 56, 82, 0.72)');
-        outer.addColorStop(1, 'rgba(54, 40, 66, 0)');
+        outer.addColorStop(0, 'rgba(96, 80, 108, 0.9)');
+        outer.addColorStop(0.74, 'rgba(66, 52, 78, 0.62)');
+        outer.addColorStop(1, 'rgba(48, 36, 60, 0)');
       } else if (cl.kind === 'ford') {
-        outer.addColorStop(0, 'rgba(232, 212, 168, 0.94)');
-        outer.addColorStop(0.75, 'rgba(202, 178, 128, 0.78)');
-        outer.addColorStop(1, 'rgba(170, 152, 106, 0)');
+        outer.addColorStop(0, 'rgba(232, 212, 166, 0.92)');
+        outer.addColorStop(0.76, 'rgba(194, 170, 120, 0.62)');
+        outer.addColorStop(1, 'rgba(164, 146, 102, 0)');
       } else if (isMountain) {
-        outer.addColorStop(0, 'rgba(218, 194, 150, 0.94)');
-        outer.addColorStop(0.74, 'rgba(172, 146, 104, 0.78)');
-        outer.addColorStop(1, 'rgba(128, 108, 76, 0)');
+        outer.addColorStop(0, 'rgba(216, 192, 148, 0.92)');
+        outer.addColorStop(0.74, 'rgba(166, 140, 98, 0.64)');
+        outer.addColorStop(1, 'rgba(126, 106, 74, 0)');
       } else {
-        outer.addColorStop(0, 'rgba(238, 216, 168, 0.95)');
-        outer.addColorStop(0.76, 'rgba(200, 174, 122, 0.78)');
-        outer.addColorStop(1, 'rgba(156, 140, 96, 0)');
+        outer.addColorStop(0, 'rgba(236, 214, 166, 0.93)');
+        outer.addColorStop(0.76, 'rgba(196, 170, 118, 0.64)');
+        outer.addColorStop(1, 'rgba(150, 134, 90, 0)');
       }
       c.fillStyle = outer;
-      c.beginPath();
-      c.ellipse(0, 0, cl.rx * 1.12, cl.ry * 1.12, 0, 0, Math.PI * 2);
+      buildOrganicContour(1.15);
       c.fill();
 
-      // 2. 战区可通行核心平地（清晰辨识可列阵调动区域）
-      c.fillStyle = isRuins
-        ? 'rgba(104, 88, 114, 0.85)'
-        : cl.kind === 'plaza'
-          ? 'rgba(236, 215, 170, 0.92)'
-          : 'rgba(230, 208, 162, 0.88)';
-      c.strokeStyle = isRuins ? 'rgba(50, 34, 62, 0.52)' : 'rgba(148, 118, 72, 0.55)';
-      c.lineWidth = 2.4;
-      c.setLineDash([12, 8]);
-      c.beginPath();
-      c.ellipse(0, 0, cl.rx * 0.96, cl.ry * 0.96, 0, 0, Math.PI * 2);
+      // 2. 夯土战坪斜坡厚度层 + 压实核心层（左上暖阳受光渐变）
+      c.fillStyle = isRuins ? 'rgba(38, 26, 48, 0.45)' : 'rgba(132, 102, 62, 0.34)';
+      buildOrganicContour(0.98, 1.5, 2.5);
       c.fill();
-      c.stroke();
-      c.setLineDash([]);
 
-      // 3. 校场/古坪地表压实石砖纹理与马蹄车辙印
-      if (cl.kind === 'plaza' || cl.kind === 'camp') {
-        c.strokeStyle = isRuins ? 'rgba(164, 134, 186, 0.24)' : 'rgba(154, 124, 78, 0.3)';
-        c.lineWidth = 1.4;
+      const coreGrad = c.createLinearGradient(-cl.rx, -cl.ry, cl.rx, cl.ry);
+      if (isRuins) {
+        coreGrad.addColorStop(0, 'rgba(116, 98, 128, 0.9)');
+        coreGrad.addColorStop(1, 'rgba(84, 68, 96, 0.88)');
+      } else if (cl.kind === 'plaza') {
+        coreGrad.addColorStop(0, 'rgba(245, 228, 188, 0.95)');
+        coreGrad.addColorStop(1, 'rgba(218, 192, 144, 0.92)');
+      } else {
+        coreGrad.addColorStop(0, 'rgba(238, 218, 174, 0.92)');
+        coreGrad.addColorStop(1, 'rgba(210, 184, 136, 0.88)');
+      }
+      c.fillStyle = coreGrad;
+      buildOrganicContour(0.96);
+      c.fill();
+
+      // 断续手绘焦茶路坎细线（仅局部点破轮廓，不画封闭呆板圈线）
+      c.strokeStyle = isRuins ? 'rgba(42, 28, 54, 0.42)' : 'rgba(92, 68, 40, 0.32)';
+      c.lineWidth = 1.6;
+      c.lineCap = 'round';
+      for (const seg of [
+        [0.18, 0.72],
+        [1.22, 1.76],
+        [3.34, 3.92],
+        [4.55, 5.05],
+      ]) {
         c.beginPath();
-        c.ellipse(0, 0, cl.rx * 0.58, cl.ry * 0.56, 0, 0, Math.PI * 2);
+        c.ellipse(0, 0, cl.rx * 0.96, cl.ry * 0.96, 0, seg[0], seg[1]);
         c.stroke();
       }
-      for (let i = 0; i < 20; i++) {
-        const ang = rand() * Math.PI * 2;
-        const rad = Math.sqrt(rand()) * 0.85;
-        const px = Math.cos(ang) * cl.rx * rad;
-        const py = Math.sin(ang) * cl.ry * rad;
-        c.fillStyle = isRuins
-          ? 'rgba(54, 42, 66, 0.38)'
-          : rand() > 0.45
-            ? 'rgba(156, 128, 84, 0.38)'
-            : 'rgba(255, 246, 222, 0.42)';
+
+      // 3. 演武校场/军营：嵌地错缝青石方砖演武坛与云纹角石；野战坪/渡口：古车辙与错落青石板
+      if (cl.kind === 'plaza' || cl.kind === 'camp') {
+        const prx = cl.rx * 0.62;
+        const pry = cl.ry * 0.6;
+        c.fillStyle = isRuins ? 'rgba(84, 70, 96, 0.56)' : 'rgba(206, 194, 168, 0.58)';
+        c.strokeStyle = isRuins ? 'rgba(38, 26, 48, 0.5)' : 'rgba(86, 66, 42, 0.36)';
+        c.lineWidth = 1.4;
         c.beginPath();
-        c.ellipse(px, py, 3 + rand() * 5, 1.8 + rand() * 2.5, rand() * Math.PI, 0, Math.PI * 2);
+        c.ellipse(0, 0, prx, pry, 0, 0, Math.PI * 2);
         c.fill();
+        c.stroke();
+
+        // 校场内部错缝青石板网格（裁切在椭圆演武坛内）
+        c.save();
+        c.beginPath();
+        c.ellipse(0, 0, prx - 2, pry - 2, 0, 0, Math.PI * 2);
+        c.clip();
+        const bw = 20;
+        const bh = 12;
+        for (let row = -5; row <= 5; row++) {
+          const offset = (row & 1) * (bw * 0.5);
+          for (let col = -6; col <= 6; col++) {
+            const sx = col * bw + offset;
+            const sy = row * bh;
+            const shade = rand();
+            c.fillStyle = isRuins
+              ? shade > 0.5
+                ? 'rgba(104, 88, 118, 0.44)'
+                : 'rgba(72, 58, 86, 0.44)'
+              : shade > 0.5
+                ? 'rgba(226, 216, 192, 0.48)'
+                : 'rgba(192, 180, 154, 0.44)';
+            c.strokeStyle = isRuins ? 'rgba(34, 22, 46, 0.34)' : 'rgba(76, 58, 36, 0.24)';
+            c.lineWidth = 1;
+            c.beginPath();
+            c.roundRect(sx - bw * 0.46, sy - bh * 0.44, bw * 0.92, bh * 0.88, 2.2);
+            c.fill();
+            c.stroke();
+          }
+        }
+        c.restore();
+      } else {
+        // 野战坪与浅滩：自然弧形双车辙 + 零散风化青石踏板
+        c.strokeStyle = isRuins ? 'rgba(54, 40, 68, 0.34)' : 'rgba(148, 116, 72, 0.32)';
+        c.lineWidth = 2.2;
+        for (const offY of [-6, 6]) {
+          c.beginPath();
+          c.moveTo(-cl.rx * 0.78, offY - 4);
+          c.quadraticCurveTo(0, offY + 7, cl.rx * 0.78, offY - 2);
+          c.stroke();
+        }
+        const stoneCount = cl.kind === 'ford' ? 11 : 7;
+        for (let i = 0; i < stoneCount; i++) {
+          const ang = rand() * Math.PI * 2;
+          const rad = Math.sqrt(rand()) * 0.72;
+          const sx = Math.cos(ang) * cl.rx * rad;
+          const sy = Math.sin(ang) * cl.ry * rad;
+          const sw = 9 + rand() * 8;
+          const sh = 6 + rand() * 4.5;
+          const rot = (rand() - 0.5) * 0.7;
+          c.save();
+          c.translate(sx, sy);
+          c.rotate(rot);
+          c.fillStyle = isRuins ? 'rgba(92, 78, 106, 0.65)' : 'rgba(198, 188, 166, 0.72)';
+          c.strokeStyle = isRuins ? 'rgba(34, 22, 44, 0.48)' : 'rgba(72, 54, 34, 0.38)';
+          c.lineWidth = 1.1;
+          c.beginPath();
+          c.roundRect(-sw * 0.5, -sh * 0.5, sw, sh, 2.5);
+          c.fill();
+          c.stroke();
+          c.fillStyle = 'rgba(255, 250, 236, 0.42)';
+          c.fillRect(-sw * 0.36, -sh * 0.36, sw * 0.55, 1.4);
+          c.restore();
+        }
       }
 
-      // 4. 边缘稀疏界石点缀（框出战坪边界）
-      const rimCount = 10;
-      for (let i = 0; i < rimCount; i++) {
-        const ang = (i / rimCount) * Math.PI * 2 + rand() * 0.35;
-        const rx = Math.cos(ang) * cl.rx * 0.98;
-        const ry = Math.sin(ang) * cl.ry * 0.98;
-        c.fillStyle = isRuins ? '#6a5b75' : '#a89f8d';
-        c.strokeStyle = '#2b1e18';
-        c.lineWidth = 1.1;
+      // 4. 战坪四角稀疏自然乱石堆与栓马木桩（留出宽敞行军进出口，不摆等距圆点）
+      for (const baseAng of [0.55, 2.48, 3.72, 5.58]) {
+        const ang = baseAng + (rand() - 0.5) * 0.18;
+        const bx = Math.cos(ang) * cl.rx * 0.94;
+        const by = Math.sin(ang) * cl.ry * 0.94;
+        // 接地暗影
+        c.fillStyle = 'rgba(43, 30, 24, 0.24)';
         c.beginPath();
-        c.ellipse(rx, ry, 4.2, 2.8, ang, 0, Math.PI * 2);
+        c.ellipse(bx + 1.5, by + 2.5, 8.5, 4, 0, 0, Math.PI * 2);
+        c.fill();
+        // 主石 + 副石叠置
+        c.fillStyle = isRuins ? '#6a5b75' : '#a99f8c';
+        c.strokeStyle = '#2b1e18';
+        c.lineWidth = 1.4;
+        c.beginPath();
+        c.ellipse(bx - 2, by, 5.8, 3.8, -0.2, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+        c.fillStyle = 'rgba(255, 248, 230, 0.42)';
+        c.beginPath();
+        c.ellipse(bx - 3.4, by - 1.2, 2.6, 1.4, -0.2, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = isRuins ? '#574963' : '#918775';
+        c.beginPath();
+        c.ellipse(bx + 3.6, by + 1.5, 3.8, 2.6, 0.25, 0, Math.PI * 2);
         c.fill();
         c.stroke();
       }
@@ -1147,10 +1319,10 @@ export class TerrainPainter {
       if (cl.label) {
         c.save();
         c.rotate(-(cl.rotation ?? 0));
-        c.font = '700 12px "Microsoft YaHei", sans-serif';
+        c.font = 'bold 12.5px "KaiTi", "STKaiti", "Microsoft YaHei", serif';
         c.textAlign = 'center';
-        c.fillStyle = isRuins ? 'rgba(220, 198, 242, 0.45)' : 'rgba(92, 66, 36, 0.42)';
-        c.fillText(cl.label, 0, cl.ry * 0.72);
+        c.fillStyle = isRuins ? 'rgba(220, 198, 242, 0.46)' : 'rgba(86, 60, 32, 0.44)';
+        c.fillText(cl.label, 0, cl.ry * 0.74);
         c.restore();
       }
 
@@ -1243,7 +1415,7 @@ export class TerrainPainter {
   }
 
   /**
-   * 绘制从边关据点通往画布外缘的跨关古驿道（带官道里程石与渐变车辙）
+   * 绘制从边关据点通往画布外缘的跨关古驿道（双辙印 + 青石铺砌 + 汉代石界桩，无现代虚线）
    */
   private paintBorderExitRoads(
     c: CanvasRenderingContext2D,
@@ -1261,49 +1433,112 @@ export class TerrainPainter {
       this.fillVariableWidthRibbon(
         c,
         pts,
-        5,
-        isRuins ? 'rgba(20,12,24,0.52)' : 'rgba(43,30,24,0.34)',
+        7.5,
+        isRuins ? 'rgba(24, 14, 30, 0.28)' : 'rgba(72, 54, 30, 0.2)',
+      );
+      this.fillVariableWidthRibbon(
+        c,
+        pts,
+        4.2,
+        isRuins ? 'rgba(20, 12, 24, 0.56)' : 'rgba(48, 34, 22, 0.38)',
       );
       this.fillVariableWidthRibbon(
         c,
         pts,
         2.2,
-        isRuins ? '#3b2d42' : isMountain ? '#826b4a' : '#ac9063',
+        isRuins ? '#3b2d42' : isMountain ? '#826b4a' : '#a88b5d',
       );
       this.fillVariableWidthRibbon(
         c,
         pts,
-        -0.5,
-        isRuins ? '#615068' : isMountain ? '#d0b98e' : '#e4cd9d',
+        -0.3,
+        isRuins ? '#615068' : isMountain ? '#d1ba8f' : '#e5ce9e',
+      );
+      this.fillVariableWidthRibbon(
+        c,
+        pts,
+        -6,
+        isRuins ? 'rgba(138, 114, 156, 0.22)' : 'rgba(255, 247, 224, 0.32)',
       );
 
-      // 延伸官道虚线车辙与小石柱里程桩
-      c.strokeStyle = isRuins ? 'rgba(168,136,192,0.42)' : 'rgba(255,244,212,0.55)';
-      c.lineWidth = 3.2;
-      c.lineCap = 'round';
-      c.setLineDash([12, 10]);
-      c.beginPath();
-      pts.forEach((p, idx) => {
-        if (idx === 0) c.moveTo(p.x, p.y);
-        else c.lineTo(p.x, p.y);
-      });
-      c.stroke();
-      c.setLineDash([]);
+      // 双平行古车辙印
+      this.strokeRoadWheelRuts(c, pts, isRuins);
 
+      // 路旁汉式石里程桩（带圆攒顶与高光）
       for (let i = 3; i < pts.length - 1; i += 3) {
         const p = pts[i];
         const prev = pts[i - 1];
         const ang = Math.atan2(p.y - prev.y, p.x - prev.x);
         const nx = -Math.sin(ang);
         const ny = Math.cos(ang);
-        const mx = p.x + nx * (p.halfWidth + 6);
-        const my = p.y + ny * (p.halfWidth + 6);
-        c.fillStyle = isRuins ? '#574864' : '#b7ad9b';
+        const mx = p.x + nx * (p.halfWidth + 6.5);
+        const my = p.y + ny * (p.halfWidth + 6.5);
+        c.fillStyle = 'rgba(43, 30, 24, 0.28)';
+        c.beginPath();
+        c.ellipse(mx + 1.5, my + 3.5, 4.5, 2.2, 0, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = isRuins ? '#625270' : '#bfb5a2';
         c.strokeStyle = '#2b1e18';
-        c.lineWidth = 1.2;
-        c.fillRect(mx - 3, my - 5, 6, 8);
-        c.strokeRect(mx - 3, my - 5, 6, 8);
+        c.lineWidth = 1.3;
+        c.beginPath();
+        c.roundRect(mx - 3.2, my - 6, 6.4, 9.5, [2.8, 2.8, 1, 1]);
+        c.fill();
+        c.stroke();
+        c.fillStyle = 'rgba(255, 250, 236, 0.52)';
+        c.fillRect(mx - 2, my - 4.8, 2.2, 6.5);
       }
+    }
+    c.restore();
+  }
+
+  /**
+   * 沿着弯曲古道法线两侧绘制双平行车辙凹槽与受光唇边
+   */
+  private strokeRoadWheelRuts(
+    c: CanvasRenderingContext2D,
+    pts: RoadSamplePoint[],
+    isRuins: boolean,
+  ): void {
+    if (pts.length < 3) return;
+    c.save();
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+
+    for (const side of [-1, 1]) {
+      const track: Point2D[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const pPrev = pts[Math.max(0, i - 1)];
+        const pNext = pts[Math.min(pts.length - 1, i + 1)];
+        const dx = pNext.x - pPrev.x;
+        const dy = pNext.y - pPrev.y;
+        const len = Math.max(1e-3, Math.hypot(dx, dy));
+        const nx = -dy / len;
+        const ny = dx / len;
+        const offset = pts[i].halfWidth * 0.34 * side;
+        track.push({ x: pts[i].x + nx * offset, y: pts[i].y + ny * offset });
+      }
+
+      // 辙槽压暗线
+      c.strokeStyle = isRuins
+        ? 'rgba(34, 22, 46, 0.42)'
+        : 'rgba(128, 96, 56, 0.34)';
+      c.lineWidth = 2.2;
+      c.beginPath();
+      c.moveTo(track[0].x, track[0].y);
+      for (let i = 1; i < track.length; i++) c.lineTo(track[i].x, track[i].y);
+      c.stroke();
+
+      // 辙边左上暖光细唇线
+      c.strokeStyle = isRuins
+        ? 'rgba(182, 152, 212, 0.22)'
+        : 'rgba(255, 248, 226, 0.42)';
+      c.lineWidth = 1.05;
+      c.beginPath();
+      c.moveTo(track[0].x - 0.8, track[0].y - 0.8);
+      for (let i = 1; i < track.length; i++) {
+        c.lineTo(track[i].x - 0.8, track[i].y - 0.8);
+      }
+      c.stroke();
     }
     c.restore();
   }
@@ -1317,135 +1552,616 @@ export class TerrainPainter {
     const isRuins = theme === 'ruins';
     const isMountain = theme === 'mountain';
 
-    // 1. 路缘暗影层（非等宽多边形带）
+    // 1. 最外层草土柔和自然咬合过渡层（消除生硬塑料切边）
     for (const pts of curves) {
       this.fillVariableWidthRibbon(
         c,
         pts,
-        6.5,
-        isRuins ? 'rgba(20,12,24,0.68)' : 'rgba(43,30,24,0.44)',
+        9.2,
+        isRuins ? 'rgba(28, 18, 36, 0.26)' : 'rgba(84, 68, 38, 0.19)',
       );
     }
-    // 2. 路肩夯土深边层
+
+    // 2. 路基 2.5D 厚度暗坡层
     for (const pts of curves) {
       this.fillVariableWidthRibbon(
         c,
         pts,
-        3.2,
-        isRuins ? '#392c3e' : isMountain ? '#7d6646' : '#a88c5e',
+        5.5,
+        isRuins ? 'rgba(18, 10, 24, 0.64)' : 'rgba(46, 32, 20, 0.42)',
       );
     }
-    // 3. 主体非等宽古道路面层
+
+    // 3. 路肩碎石夯土压边层
+    for (const pts of curves) {
+      this.fillVariableWidthRibbon(
+        c,
+        pts,
+        2.8,
+        isRuins ? '#3c2e43' : isMountain ? '#7d6646' : '#a48658',
+      );
+    }
+
+    // 4. 主体非等宽古驿道夯土路面层
     for (const pts of curves) {
       this.fillVariableWidthRibbon(
         c,
         pts,
         0,
-        isRuins ? '#5f4f63' : isMountain ? '#d4bd93' : '#ead4a4',
+        isRuins ? '#615067' : isMountain ? '#d4bd93' : '#e7d1a0',
       );
     }
 
-    // 4. 宽路段双车辙 / 窄路段石板与碎石细节（视觉强区分道路宽窄变化）
+    // 5. 路面中央微拱受光暖带（连续柔和渐变感，取代现代公路白色虚线！）
     for (const pts of curves) {
+      this.fillVariableWidthRibbon(
+        c,
+        pts,
+        -6.5,
+        isRuins ? 'rgba(142, 118, 162, 0.24)' : 'rgba(255, 247, 224, 0.34)',
+      );
+    }
+
+    // 6. 双平行古车辙印 + 错缝青石板铺砌 + 手绘断续焦茶路缘线与路畔乱石草簇
+    for (let cIdx = 0; cIdx < curves.length; cIdx++) {
+      const pts = curves[cIdx];
+      if (pts.length < 3) continue;
+
+      // 6a. 贯穿全路的双车辙印
+      this.strokeRoadWheelRuts(c, pts, isRuins);
+
+      // 6b. 路缘手绘断续深暖褐墨线（匹配草图 #2B1E18 笔触压感）
       c.save();
-      c.strokeStyle = isRuins ? 'rgba(130,104,140,0.36)' : 'rgba(255,246,220,0.52)';
+      c.strokeStyle = isRuins ? 'rgba(26, 16, 34, 0.62)' : 'rgba(54, 36, 24, 0.46)';
+      c.lineWidth = 1.65;
       c.lineCap = 'round';
-      c.setLineDash(isMountain ? [10, 9] : [16, 12]);
-      for (let i = 0; i < pts.length - 1; i++) {
-        const a = pts[i];
-        const b = pts[i + 1];
-        const hw = (a.halfWidth + b.halfWidth) * 0.5;
-        c.lineWidth = Math.max(3.5, hw * 0.34);
-        c.beginPath();
-        c.moveTo(a.x, a.y);
-        c.lineTo(b.x, b.y);
-        c.stroke();
+      for (const side of [-1, 1]) {
+        for (let i = 1; i < pts.length - 2; i += 3) {
+          const segEnd = Math.min(pts.length - 1, i + 2);
+          c.beginPath();
+          for (let k = i; k <= segEnd; k++) {
+            const pPrev = pts[Math.max(0, k - 1)];
+            const pNext = pts[Math.min(pts.length - 1, k + 1)];
+            const dx = pNext.x - pPrev.x;
+            const dy = pNext.y - pPrev.y;
+            const len = Math.max(1e-3, Math.hypot(dx, dy));
+            const nx = -dy / len;
+            const ny = dx / len;
+            const hw = pts[k].halfWidth + 2.8;
+            const ex = pts[k].x + nx * hw * side;
+            const ey = pts[k].y + ny * hw * side;
+            if (k === i) c.moveTo(ex, ey);
+            else c.lineTo(ex, ey);
+          }
+          c.stroke();
+        }
       }
-      c.setLineDash([]);
       c.restore();
 
-      for (let i = 2; i < pts.length - 2; i += 2) {
+      // 6c. 城门引道错缝青石板、山道全石阶与平原风化青石残段
+      for (let i = 1; i < pts.length - 1; i++) {
         const p = pts[i];
-        const next = pts[i + 1];
-        const ang = Math.atan2(next.y - p.y, next.x - p.x);
+        const next = pts[Math.min(pts.length - 1, i + 1)];
+        const prev = pts[Math.max(0, i - 1)];
+        const ang = Math.atan2(next.y - prev.y, next.x - prev.x);
         const nx = -Math.sin(ang);
         const ny = Math.cos(ang);
 
-        if (isMountain || isRuins) {
+        const nearCityGate = i <= 4 || i >= pts.length - 5;
+        const hasFlagstonePatch =
+          isMountain ||
+          isRuins ||
+          nearCityGate ||
+          (i + cIdx * 3) % 6 === 0 ||
+          (i + cIdx * 3) % 6 === 1;
+
+        if (hasFlagstonePatch) {
           c.save();
           c.translate(p.x, p.y);
           c.rotate(ang);
-          const slabW = Math.min(18, Math.max(9, p.halfWidth * 0.72));
-          c.fillStyle = isRuins
-            ? 'rgba(42, 32, 48, 0.48)'
-            : 'rgba(148, 125, 88, 0.42)';
-          c.strokeStyle = isRuins ? 'rgba(24, 16, 30, 0.42)' : 'rgba(72, 54, 34, 0.28)';
-          c.lineWidth = 1;
-          c.fillRect(-6.5, -slabW * 0.5, 13, slabW);
-          c.strokeRect(-6.5, -slabW * 0.5, 13, slabW);
+          const usableW = Math.max(14, p.halfWidth * 1.48);
+          const rows = usableW >= 24 ? 3 : 2;
+          const rowW = usableW / rows;
+          const slabLen = nearCityGate ? 11.5 : 10.5;
+
+          for (let r = 0; r < rows; r++) {
+            // 相邻行错缝交错
+            const staggerX = ((r + i) & 1) === 0 ? -2.2 : 2.2;
+            const cy = -usableW * 0.5 + (r + 0.5) * rowW;
+            const sw = slabLen * (0.86 + rand() * 0.22);
+            const sh = rowW * 0.86;
+            const tone = rand();
+
+            c.fillStyle = isRuins
+              ? tone > 0.5
+                ? 'rgba(108, 92, 122, 0.68)'
+                : 'rgba(78, 64, 92, 0.68)'
+              : isMountain
+                ? tone > 0.5
+                  ? 'rgba(196, 186, 166, 0.76)'
+                  : 'rgba(170, 158, 138, 0.74)'
+                : tone > 0.5
+                  ? 'rgba(218, 208, 184, 0.72)'
+                  : 'rgba(196, 184, 158, 0.68)';
+            c.strokeStyle = isRuins
+              ? 'rgba(28, 18, 38, 0.55)'
+              : 'rgba(68, 50, 32, 0.38)';
+            c.lineWidth = 1.05;
+            c.beginPath();
+            c.roundRect(staggerX - sw * 0.5, cy - sh * 0.5, sw, sh, 2.4);
+            c.fill();
+            c.stroke();
+
+            // 石板左上高光倒角
+            c.fillStyle = isRuins
+              ? 'rgba(208, 182, 236, 0.24)'
+              : 'rgba(255, 251, 238, 0.48)';
+            c.fillRect(staggerX - sw * 0.38, cy - sh * 0.36, sw * 0.62, 1.3);
+          }
+
+          // 石缝偶现青苔细点
+          if (!isRuins && rand() > 0.72) {
+            c.fillStyle = 'rgba(98, 146, 66, 0.58)';
+            c.beginPath();
+            c.arc((rand() - 0.5) * 5, (rand() - 0.5) * usableW * 0.5, 1.7, 0, Math.PI * 2);
+            c.fill();
+          }
           c.restore();
         } else {
-          c.fillStyle = 'rgba(132, 108, 72, 0.45)';
+          // 夯土路段细碎卵石与沙砾肌理
+          for (let g = 0; g < 2; g++) {
+            const gx = p.x + (rand() - 0.5) * p.halfWidth * 1.15;
+            const gy = p.y + (rand() - 0.5) * p.halfWidth * 0.95;
+            c.fillStyle =
+              rand() > 0.45
+                ? 'rgba(136, 108, 68, 0.42)'
+                : 'rgba(255, 248, 228, 0.46)';
+            c.beginPath();
+            c.ellipse(gx, gy, 2.2 + rand() * 1.8, 1.4 + rand(), ang, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+
+        // 6d. 路肩外缘立体小卵石簇与野草（每 3 采样点点缀）
+        if (i % 3 === 0) {
+          const side = rand() > 0.5 ? 1 : -1;
+          const rimDist = p.halfWidth + 4.2 + rand() * 2.5;
+          const rx = p.x + nx * side * rimDist;
+          const ry = p.y + ny * side * rimDist;
+          c.fillStyle = isRuins ? '#5f516b' : '#afa592';
+          c.strokeStyle = '#2b1e18';
+          c.lineWidth = 1.05;
           c.beginPath();
-          c.arc(
-            p.x + (rand() - 0.5) * p.halfWidth * 1.1,
-            p.y + (rand() - 0.5) * p.halfWidth * 0.8,
-            2.1,
-            0,
-            Math.PI * 2,
-          );
+          c.ellipse(rx, ry, 3.2 + rand() * 1.6, 2.1 + rand(), ang, 0, Math.PI * 2);
           c.fill();
-          if (i % 4 === 0) {
-            const side = rand() > 0.5 ? 1 : -1;
-            const offset = p.halfWidth + 7;
-            this.drawGrassTuft(c, p.x + nx * side * offset, p.y + ny * side * offset, theme, rand);
+          c.stroke();
+
+          if (!isMountain && i % 6 === 0) {
+            this.drawGrassTuft(
+              c,
+              p.x + nx * side * (p.halfWidth + 7.5),
+              p.y + ny * side * (p.halfWidth + 7.5),
+              theme,
+              rand,
+            );
           }
         }
       }
     }
   }
 
+  /**
+   * 2.5D 汉风青石分水拱券朱栏虹桥：
+   * - 桥下活水贯通、拱洞深水倒影、青石分水尖桥墩与破水白沫涟漪
+   * - 两岸雁翅青石阶引桥、桥头抱鼓石
+   * - 微拱 2.5D 石拱券大木边梁立面、手绘木纹铆钉桥板、远近双层朱漆雕花栏楯与鎏金云头望柱
+   */
   private paintChineseBridge(
     c: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    angle: number,
+    br: RiverBridgeSpot,
     isRuins: boolean,
   ): void {
+    // 将桥轴向归一化至 [-π/2, π/2]，使局部 -Y 恒朝屏幕上方（远侧受光栏杆），+Y 恒朝屏幕下方（近侧 2.5D 拱券立面与水面投影）
+    let normAngle = br.angle;
+    while (normAngle > Math.PI) normAngle -= Math.PI * 2;
+    while (normAngle < -Math.PI) normAngle += Math.PI * 2;
+    if (Math.cos(normAngle) < 0) {
+      normAngle += normAngle > 0 ? -Math.PI : Math.PI;
+    }
+
+    const span = Math.max(84, Math.min(176, br.span ?? 98));
+    const halfSpan = span * 0.5;
+    const deckHalfW = Math.max(17, Math.min(25, br.halfWidth ?? 19.5));
+    const isCorrupted = isRuins || Boolean(br.corrupted);
+    const archRise = Math.min(12.5, Math.max(7.5, span * 0.088));
+    const archAt = (lx: number): number => {
+      const u = Math.max(-1, Math.min(1, lx / halfSpan));
+      return -archRise * (1 - u * u);
+    };
+
     c.save();
-    c.translate(x, y);
-    c.rotate(angle);
-    c.fillStyle = 'rgba(20, 44, 68, 0.45)';
-    c.fillRect(-46, -16, 92, 36);
-    c.fillStyle = isRuins ? '#5f5266' : '#9f9688';
-    c.strokeStyle = '#2b1e18';
-    c.lineWidth = 2.2;
-    c.fillRect(-48, -19, 12, 38);
-    c.strokeRect(-48, -19, 12, 38);
-    c.fillRect(36, -19, 12, 38);
-    c.strokeRect(36, -19, 12, 38);
-    c.fillStyle = isRuins ? '#6b5349' : '#be814a';
-    c.fillRect(-40, -16, 80, 32);
-    c.strokeRect(-40, -16, 80, 32);
-    c.strokeStyle = '#5e3a1c';
-    c.lineWidth = 1.6;
-    for (let px = -32; px <= 32; px += 8) {
+    c.translate(br.x, br.y);
+    c.rotate(normAngle);
+
+    // 1. 复原桥下贯通活水河床（消除先前道路土带横截水面的贴纸感）
+    const waterHalf = halfSpan * 0.68;
+    const waterBandH = deckHalfW + 17;
+    const wGrad = c.createLinearGradient(-waterHalf, 0, waterHalf, 0);
+    if (isCorrupted) {
+      wGrad.addColorStop(0, 'rgba(92, 70, 102, 0)');
+      wGrad.addColorStop(0.14, 'rgba(104, 52, 152, 0.92)');
+      wGrad.addColorStop(0.5, 'rgba(67, 28, 107, 0.96)');
+      wGrad.addColorStop(0.86, 'rgba(104, 52, 152, 0.92)');
+      wGrad.addColorStop(1, 'rgba(92, 70, 102, 0)');
+    } else {
+      wGrad.addColorStop(0, 'rgba(212, 188, 137, 0)');
+      wGrad.addColorStop(0.14, 'rgba(115, 194, 223, 0.92)');
+      wGrad.addColorStop(0.5, 'rgba(63, 142, 196, 0.96)');
+      wGrad.addColorStop(0.86, 'rgba(115, 194, 223, 0.92)');
+      wGrad.addColorStop(1, 'rgba(212, 188, 137, 0)');
+    }
+    c.fillStyle = wGrad;
+    c.fillRect(-waterHalf, -waterBandH, waterHalf * 2, waterBandH * 2 + 12);
+
+    // 桥腹投射在水面上的弧形深色拱影 + 桥洞透水波光
+    c.fillStyle = isCorrupted ? 'rgba(20, 8, 36, 0.56)' : 'rgba(16, 46, 74, 0.46)';
+    c.beginPath();
+    c.moveTo(-waterHalf * 0.92, -deckHalfW + 3);
+    for (let s = -12; s <= 12; s++) {
+      const lx = (s / 12) * waterHalf * 0.92;
+      c.lineTo(lx, deckHalfW + 13 + archAt(lx) * 0.35);
+    }
+    c.lineTo(waterHalf * 0.92, -deckHalfW + 3);
+    c.closePath();
+    c.fill();
+
+    // 桥洞水面微澜亮丝
+    c.strokeStyle = isCorrupted
+      ? 'rgba(214, 162, 255, 0.35)'
+      : 'rgba(226, 248, 255, 0.52)';
+    c.lineWidth = 1.4;
+    c.lineCap = 'round';
+    for (const wy of [deckHalfW + 7, deckHalfW + 12]) {
       c.beginPath();
-      c.moveTo(px, -15);
-      c.lineTo(px, 15);
+      c.moveTo(-waterHalf * 0.42, wy);
+      c.quadraticCurveTo(0, wy - 2.2, waterHalf * 0.42, wy + 0.5);
       c.stroke();
     }
-    c.fillStyle = isRuins ? '#753363' : '#be3828';
-    c.fillRect(-42, -19, 84, 5);
-    c.fillRect(-42, 14, 84, 5);
-    c.fillStyle = isRuins ? '#d29dff' : '#f4cf6a';
-    for (const px of [-40, -14, 14, 40]) {
+
+    // 2. 青石分水尖桥墩（两端入水石墩 + 宽河中央分水墩）及破水白浪花
+    const pierXs =
+      span >= 122
+        ? [-waterHalf * 0.72, 0, waterHalf * 0.72]
+        : [-waterHalf * 0.68, waterHalf * 0.68];
+    for (const px of pierXs) {
+      const py = deckHalfW + 4 + archAt(px) * 0.55;
+      // 破水白沫涟漪圈
+      c.strokeStyle = isCorrupted
+        ? 'rgba(218, 174, 255, 0.52)'
+        : 'rgba(244, 252, 255, 0.74)';
+      c.lineWidth = 1.6;
       c.beginPath();
-      c.arc(px, -16.5, 3.2, 0, Math.PI * 2);
-      c.arc(px, 16.5, 3.2, 0, Math.PI * 2);
+      c.ellipse(px, py + 7.5, 11.5, 4.2, 0, -0.15, Math.PI + 0.15);
+      c.stroke();
+
+      // 三角分水尖青石墩
+      c.fillStyle = isRuins ? '#5a4d66' : '#968e80';
+      c.strokeStyle = '#2b1e18';
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.moveTo(px - 7.5, py - 4);
+      c.lineTo(px + 7.5, py - 4);
+      c.lineTo(px + 6.5, py + 5);
+      c.lineTo(px, py + 10.5);
+      c.lineTo(px - 6.5, py + 5);
+      c.closePath();
+      c.fill();
+      c.stroke();
+
+      // 分水墩左斜面受光高光
+      c.fillStyle = isRuins ? 'rgba(182, 156, 208, 0.28)' : 'rgba(245, 238, 222, 0.44)';
+      c.beginPath();
+      c.moveTo(px - 6.5, py - 3);
+      c.lineTo(px, py - 3);
+      c.lineTo(px, py + 9.2);
+      c.lineTo(px - 5.5, py + 4.5);
+      c.closePath();
       c.fill();
     }
+
+    // 3. 两岸雁翅青石桥台与三级踏步引桥（平顺咬合古道夯土）
+    for (const dir of [-1, 1]) {
+      const bx = dir * halfSpan;
+      c.save();
+      c.translate(bx, 0);
+      c.scale(dir, 1); // +X 指向桥外陆地端
+
+      // 雁翅护坡石台
+      c.fillStyle = isRuins ? '#635470' : '#b2a896';
+      c.strokeStyle = '#2b1e18';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.moveTo(-4, -deckHalfW - 1.5);
+      c.lineTo(13, -deckHalfW - 5);
+      c.lineTo(15, deckHalfW + 6);
+      c.lineTo(-4, deckHalfW + 3);
+      c.closePath();
+      c.fill();
+      c.stroke();
+
+      // 三级青石引桥踏步阶条
+      for (let st = 0; st < 3; st++) {
+        const sx = -2 + st * 4.6;
+        const hw = deckHalfW - 0.5 + st * 0.9;
+        c.fillStyle = isRuins
+          ? st % 2 === 0
+            ? '#746382'
+            : '#5e4f6b'
+          : st % 2 === 0
+            ? '#d5cbb7'
+            : '#bfb49e';
+        c.strokeStyle = '#2b1e18';
+        c.lineWidth = 1.2;
+        c.beginPath();
+        c.roundRect(sx, -hw, 4.8, hw * 2, 1.4);
+        c.fill();
+        c.stroke();
+      }
+      c.restore();
+    }
+
+    // 辅助采样拱形曲线点列
+    const samples = 20;
+    const sampleArchEdge = (yOffset: number): Point2D[] => {
+      const arr: Point2D[] = [];
+      for (let i = 0; i <= samples; i++) {
+        const lx = -halfSpan + (i / samples) * span;
+        arr.push({ x: lx, y: yOffset + archAt(lx) });
+      }
+      return arr;
+    };
+
+    const topEdge = sampleArchEdge(-deckHalfW);
+    const botEdge = sampleArchEdge(deckHalfW);
+
+    // 4. 远侧雕花栏楯（在桥面之前绘制，形成真实 2.5D 前后遮挡）
+    this.paintBridgeBalustrade(c, topEdge, halfSpan, archAt, -deckHalfW, isRuins, false);
+
+    // 5. 近侧 2.5D 石拱券外环与重木托梁立面（桥体立体厚度核心！）
+    const fasciaDepth = 9.5;
+    const archVaultGrad = c.createLinearGradient(0, deckHalfW - archRise, 0, deckHalfW + fasciaDepth);
+    if (isRuins) {
+      archVaultGrad.addColorStop(0, '#5a4966');
+      archVaultGrad.addColorStop(1, '#34263e');
+    } else {
+      archVaultGrad.addColorStop(0, '#8d5b30');
+      archVaultGrad.addColorStop(0.52, '#69401f');
+      archVaultGrad.addColorStop(1, '#9c9282');
+    }
+    c.fillStyle = archVaultGrad;
+    c.strokeStyle = '#2b1e18';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(botEdge[0].x, botEdge[0].y);
+    for (let i = 1; i < botEdge.length; i++) c.lineTo(botEdge[i].x, botEdge[i].y);
+    for (let i = botEdge.length - 1; i >= 0; i--) {
+      const lx = botEdge[i].x;
+      const vaultCurve = archAt(lx) * 1.38;
+      c.lineTo(lx, deckHalfW + fasciaDepth + vaultCurve * 0.42);
+    }
+    c.closePath();
+    c.fill();
+    c.stroke();
+
+    // 边梁错缝拱石分格线与铜铆钉
+    c.strokeStyle = '#2b1e18';
+    c.lineWidth = 1.1;
+    const voussoirs = Math.max(7, Math.round(span / 13));
+    for (let v = 1; v < voussoirs; v++) {
+      const lx = -halfSpan + (v / voussoirs) * span;
+      const topY = deckHalfW + archAt(lx);
+      c.beginPath();
+      c.moveTo(lx, topY + 1);
+      c.lineTo(lx, topY + fasciaDepth * 0.78);
+      c.stroke();
+      if (v % 2 === 1) {
+        c.fillStyle = isRuins ? '#c794f5' : '#efc662';
+        c.beginPath();
+        c.arc(lx - span / (voussoirs * 2), topY + 3.4, 1.4, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+
+    // 6. 微拱厚涂木石桥面（带逐块桥板色差、木纹、铁铆钉、青石压边与双车辙）
+    const deckGrad = c.createLinearGradient(-halfSpan, -deckHalfW, halfSpan, deckHalfW);
+    if (isRuins) {
+      deckGrad.addColorStop(0, '#6c5875');
+      deckGrad.addColorStop(0.5, '#7e6888');
+      deckGrad.addColorStop(1, '#594763');
+    } else {
+      deckGrad.addColorStop(0, '#ba7e46');
+      deckGrad.addColorStop(0.5, '#d99f62');
+      deckGrad.addColorStop(1, '#ad713b');
+    }
+    c.fillStyle = deckGrad;
+    c.strokeStyle = '#2b1e18';
+    c.lineWidth = 2.1;
+    c.beginPath();
+    c.moveTo(topEdge[0].x, topEdge[0].y);
+    for (let i = 1; i < topEdge.length; i++) c.lineTo(topEdge[i].x, topEdge[i].y);
+    for (let i = botEdge.length - 1; i >= 0; i--) c.lineTo(botEdge[i].x, botEdge[i].y);
+    c.closePath();
+    c.fill();
+    c.stroke();
+
+    // 逐块横向厚木桥板 + 木纹细丝 + 两端铁钉
+    const plankStep = 7.5;
+    let pIdx = 0;
+    for (let lx = -halfSpan + 5; lx <= halfSpan - 5; lx += plankStep, pIdx++) {
+      const ay = archAt(lx);
+      if (pIdx % 2 === 0) {
+        c.fillStyle = isRuins
+          ? 'rgba(255, 235, 255, 0.06)'
+          : 'rgba(255, 244, 214, 0.14)';
+        c.fillRect(lx, -deckHalfW + 2.5 + ay, plankStep * 0.88, deckHalfW * 2 - 5);
+      }
+      c.strokeStyle = isRuins ? 'rgba(30, 18, 40, 0.65)' : 'rgba(74, 42, 18, 0.62)';
+      c.lineWidth = 1.35;
+      c.beginPath();
+      c.moveTo(lx, -deckHalfW + 2.2 + ay);
+      c.lineTo(lx, deckHalfW - 2.2 + ay);
+      c.stroke();
+
+      // 简笔木纹与铆钉
+      c.strokeStyle = isRuins ? 'rgba(196, 168, 224, 0.18)' : 'rgba(92, 54, 24, 0.26)';
+      c.lineWidth = 0.9;
+      c.beginPath();
+      c.moveTo(lx + 2.5, -deckHalfW * 0.45 + ay);
+      c.lineTo(lx + 2.5, deckHalfW * 0.35 + ay);
+      c.stroke();
+
+      c.fillStyle = '#3b2618';
+      c.beginPath();
+      c.arc(lx + 3.4, -deckHalfW + 4.4 + ay, 1.05, 0, Math.PI * 2);
+      c.arc(lx + 3.4, deckHalfW - 4.4 + ay, 1.05, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // 桥面双车辙（自然衔接两端古驿道辙印）
+    c.strokeStyle = isRuins ? 'rgba(36, 22, 48, 0.36)' : 'rgba(92, 54, 22, 0.3)';
+    c.lineWidth = 2.1;
+    for (const rOff of [-deckHalfW * 0.33, deckHalfW * 0.33]) {
+      c.beginPath();
+      for (let i = 0; i <= samples; i++) {
+        const lx = -halfSpan + (i / samples) * span;
+        const ly = rOff + archAt(lx);
+        if (i === 0) c.moveTo(lx, ly);
+        else c.lineTo(lx, ly);
+      }
+      c.stroke();
+    }
+
+    // 桥面上下青石压边条（地袱石基）
+    for (const edge of [topEdge, botEdge]) {
+      c.strokeStyle = isRuins ? '#8b779c' : '#cfc5b0';
+      c.lineWidth = 2.6;
+      c.beginPath();
+      c.moveTo(edge[0].x, edge[0].y);
+      for (let i = 1; i < edge.length; i++) c.lineTo(edge[i].x, edge[i].y);
+      c.stroke();
+    }
+
+    // 7. 近侧立体朱漆雕花栏楯 + 四角汉式青石抱鼓石
+    this.paintBridgeBalustrade(c, botEdge, halfSpan, archAt, deckHalfW, isRuins, true);
+
+    for (const sx of [-halfSpan - 3.5, halfSpan + 3.5]) {
+      for (const sy of [-deckHalfW - 1.5, deckHalfW + 1.5]) {
+        c.fillStyle = isRuins ? '#7c6b8c' : '#cfc6b4';
+        c.strokeStyle = '#2b1e18';
+        c.lineWidth = 1.6;
+        c.beginPath();
+        c.arc(sx, sy, 4.4, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+        c.fillStyle = 'rgba(255, 250, 236, 0.55)';
+        c.beginPath();
+        c.arc(sx - 1.2, sy - 1.2, 1.7, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+
     c.restore();
+  }
+
+  /**
+   * 绘制汉风朱漆雕花栏楯（直棂护栏板 + 弧形朱漆寻杖扶手 + 鎏金云头望柱）
+   */
+  private paintBridgeBalustrade(
+    c: CanvasRenderingContext2D,
+    baseEdge: Point2D[],
+    halfSpan: number,
+    archAt: (lx: number) => number,
+    yBase: number,
+    isRuins: boolean,
+    isForeground: boolean,
+  ): void {
+    const railH = isForeground ? 8.5 : 7.5;
+    const lacquerDark = isRuins ? '#54244a' : '#8c2418';
+    const lacquerMain = isRuins ? '#7d376c' : '#c83a28';
+    const lacquerHi = isRuins ? '#cf8ef0' : '#ff9f7d';
+    const goldCap = isRuins ? '#d9a3ff' : '#f7d36b';
+
+    // 直棂透雕栏板竖格
+    c.strokeStyle = lacquerDark;
+    c.lineWidth = 1.5;
+    for (let lx = -halfSpan + 4; lx <= halfSpan - 4; lx += 5.5) {
+      const by = yBase + archAt(lx);
+      c.beginPath();
+      c.moveTo(lx, by);
+      c.lineTo(lx, by - railH);
+      c.stroke();
+    }
+
+    // 半透明雕花华板横撑
+    c.strokeStyle = lacquerMain;
+    c.lineWidth = 1.6;
+    c.beginPath();
+    for (let i = 0; i < baseEdge.length; i++) {
+      const p = baseEdge[i];
+      if (i === 0) c.moveTo(p.x, p.y - railH * 0.48);
+      else c.lineTo(p.x, p.y - railH * 0.48);
+    }
+    c.stroke();
+
+    // 顶层弧形朱漆寻杖扶手（外墨线 + 主朱漆 + 顶部受光亮线）
+    c.lineCap = 'round';
+    c.strokeStyle = '#2b1e18';
+    c.lineWidth = 5.2;
+    c.beginPath();
+    for (let i = 0; i < baseEdge.length; i++) {
+      const p = baseEdge[i];
+      if (i === 0) c.moveTo(p.x, p.y - railH);
+      else c.lineTo(p.x, p.y - railH);
+    }
+    c.stroke();
+
+    c.strokeStyle = lacquerMain;
+    c.lineWidth = 3.2;
+    c.stroke();
+
+    c.strokeStyle = lacquerHi;
+    c.lineWidth = 1.1;
+    c.beginPath();
+    for (let i = 0; i < baseEdge.length; i++) {
+      const p = baseEdge[i];
+      if (i === 0) c.moveTo(p.x, p.y - railH - 0.9);
+      else c.lineTo(p.x, p.y - railH - 0.9);
+    }
+    c.stroke();
+
+    // 鎏金云头望柱（随跨度自动排布 5~7 根立柱）
+    const postCount = halfSpan * 2 >= 120 ? 6 : 4;
+    for (let k = 0; k <= postCount; k++) {
+      const lx = -halfSpan + (k / postCount) * (halfSpan * 2);
+      const by = yBase + archAt(lx);
+      const postH = railH + 3.2;
+
+      // 柱身
+      c.fillStyle = isRuins ? '#705e82' : '#dfd6c3';
+      c.strokeStyle = '#2b1e18';
+      c.lineWidth = 1.4;
+      c.beginPath();
+      c.roundRect(lx - 2.3, by - postH, 4.6, postH + 1, 1.2);
+      c.fill();
+      c.stroke();
+
+      // 鎏金莲珠柱头
+      c.fillStyle = goldCap;
+      c.beginPath();
+      c.arc(lx, by - postH - 1.2, 2.9, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+    }
   }
 
   private isNearRoadOrNode(
